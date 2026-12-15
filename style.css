@@ -266,3 +266,39 @@ legend{font-weight:650;padding:0;margin-bottom:10px}
 }
 #google{grid-template-columns:minmax(0,1fr)}
 .modes input,.swatches input{z-index:1}
+#classbar{padding:10px clamp(22px,3.8vw,60px);display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;border-bottom:1px solid var(--line);font-size:.92rem}
+#classbar label{display:flex;align-items:center;gap:10px;margin:0;max-width:100%}
+#classbar select{width:auto;max-width:200px;font-weight:600;min-height:44px}
+#classbar span{color:var(--muted);overflow-wrap:anywhere;flex:1}
+.setup{border:1px solid var(--line);background:var(--surface);padding:18px 22px;margin-bottom:24px;border-radius:16px;overflow-wrap:anywhere}
+.setup .hint{margin-top:8px}
+.setup .actions{margin-top:6px;gap:5px 20px}
+.tools{align-items:end;gap:12px}
+.tools>*{max-width:360px;min-width:0;flex:1 1 235px;margin:0}
+.tools input,.tools select{min-height:44px}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:4px 12px}
+.check{display:flex;gap:9px;align-items:center;margin:0;min-height:44px;font-weight:450;cursor:pointer;overflow-wrap:anywhere}
+.check input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--blue)}
+details{border-block-start:1px solid var(--line);margin:12px 0}
+summary{cursor:pointer;color:var(--link);font-weight:550;padding:10px 0}
+.row-body small,.hint,.meta,.member>div{overflow-wrap:anywhere}
+.row-body{min-width:0}
+.member>div{flex:1 1 240px;min-width:0}
+@media(max-width:760px){
+ #classbar{padding:8px 16px;gap:6px 12px;font-size:.86rem}
+ #classbar select{max-width:42vw}
+ .setup{padding:14px}
+ .tools>*{max-width:none}
+ .filters{gap:6px}
+ .filters button{font-size:.86rem}
+}
+#classbar select{min-width:76px}
+#classbar span{flex-basis:135px}
+.grade{font-weight:620}
+@media(max-width:760px){
+ #classbar:has([data-action=newClass]) span{display:none}
+ #classbar{justify-content:space-between}
+ #classbar [data-action=newClass]{min-height:44px}
+}
+.preview{font-size:.875rem;min-height:44px}
+.attachment{display:block;width:100%;object-fit:contain;max-height:54dvh;margin:12px 0}

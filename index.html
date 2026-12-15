@@ -7,8 +7,8 @@
   <title>School System · Школьный дневник</title>
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <script src="theme.js?v=2"></script>
-  <link rel="stylesheet" href="style.css?v=2">
+  <script src="theme.js?v=3"></script>
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body class="gate">
   <a class="skip" href="#main">К содержанию</a>
@@ -20,7 +20,7 @@
   <div class="workspace">
     <header class="top">
       <a href="#day" class="brand brand-mobile">School System<span>.</span></a>
-      <span class="class-label">7А класс</span>
+      <span class="class-label"></span>
       <div class="top-controls">
         <a id="manage" href="#admin" hidden>Участники</a>
         <button id="settings" type="button" aria-label="Настройки" title="Настройки">
@@ -28,14 +28,15 @@
         </button>
       </div>
     </header>
+    <div id="classbar" hidden></div>
     <main id="main" tabindex="-1"><p>Открываем дневник…</p></main>
-    <footer><span id="sync" role="status"></span>
+    <footer><span id="sync" role="status"></span><button class="link" data-action="refresh">Обновить</button>
       <button class="link" data-action="pair" id="pair" hidden>Связать с Telegram</button></footer>
   </div>
   <dialog id="sheet" aria-labelledby="modal-title"><article><button type="button" class="x" aria-label="Закрыть">×</button><div id="inside"></div><p id="error" role="alert"></p></article></dialog>
   <div class="toast" role="status"></div>
-  <script src="data.js"></script>
-  <script src="cloud.js?v=2"></script>
-  <script src="app.js?v=2"></script>
+  <script src="data.js?v=3"></script>
+  <script src="cloud.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

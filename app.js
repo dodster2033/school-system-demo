@@ -23,10 +23,9 @@ const todayIndex = () => (new Date().getDay() + 6) % 7;
 let data,
   studentId = '',
   filter = 'Все',
-  selectedDay = todayIndex() > 4 ? 0 : todayIndex(),
+  selectedDay = todayIndex(),
   messageTimer,
   opened = null,
-  edit = false,
   busy = false;
 const roles = {
   pending: 'Ожидает роли',
@@ -43,13 +42,30 @@ const page = () =>
     : Object.hasOwn(tabs, location.hash.slice(1))
       ? location.hash.slice(1)
       : 'day';
-const tasks = () => data.tasks.filter((t) => t.classId === '7А').sort((a, b) => a.due.localeCompare(b.due));
+let subjectFilter = '',
+  journalSubject = '',
+  memberSearch = '',
+  taskSearch = '';
+const tasks = () => data.tasks;
+const currentClass = () => data.classes.find((c) => c.name === data.classId);
+const canTeach = (subject) => teacher() && currentClass().subjects.includes(subject);
+const classLabel = () => e(data.classId) + ' класс';
+const revise = (s) => s?.review && !s.review.grade;
+const needsWork = (s) => !s || revise(s);
+const canEdit = (t) => admin() || t.authorId === data.me.id;
+const options = (items, selected) =>
+  items.map((s) => `<option value="${e(s)}" ${selected === s ? 'selected' : ''}>${e(s)}</option>`).join('');
+const chooseSubject = (id, value) =>
+  `<select id="${id}" aria-label="Предмет"><option value="">Все предметы</option>${options(currentClass().subjects, value)}</select>`;
 const answers = (id) => data.submissions.filter((s) => s.taskId === id);
 const sub = (id) => answers(id).find((s) => s.studentId === (teacher() ? studentId : data.me.id));
 const label = (t) => {
   if (!teacher() || page() === 'diary') return statusOf(t, sub(t.id));
   const all = answers(t.id);
-  return all.some((s) => !s.review) ? 'На проверке' : all.length ? 'Проверено' : statusOf(t);
+  if (all.some((s) => !s.review)) return 'На проверке';
+  if (all.some(revise)) return 'На доработке';
+  if (!all.length || data.students.some((p) => !all.some((s) => s.studentId === p.id))) return statusOf(t);
+  return 'Проверено';
 };
 function notify(text) {
   $('.toast').textContent = text;
@@ -59,15 +75,21 @@ function notify(text) {
 function row(t, grade = false) {
   const s = sub(t.id),
     status = label(t);
-  const tone = { 'К сдаче': 'open', Просрочено: 'late', 'На проверке': 'pending', Проверено: 'done' }[status];
-  return `<button class="row" data-task="${e(t.id)}"><span class="subject-icon" aria-hidden="true" style="--subject:${subjects[t.subject] || '#65687d'}">${e(t.subject.slice(0, 1))}</span><span class="row-body"><small>${e(t.subject)}</small><strong>${e(t.title)}</strong></span><span class="status" data-tone="${tone}">${grade ? `<b class="grade">${e(s.review.grade)}</b>` : `<span>${status}${teacher() && answers(t.id).length ? ' · ' + answers(t.id).filter((s) => !!s.review === (status === 'Проверено')).length : ''}</span>`}<small>${grade ? dateLabel(s.review.at) : 'до ' + dateLabel(t.due)}</small></span></button>`;
+  const tone = {
+    'К сдаче': 'open',
+    Просрочено: 'late',
+    'На проверке': 'pending',
+    'На доработке': 'late',
+    Проверено: 'done',
+  }[status];
+  return `<button class="row" data-task="${e(t.id)}"><span class="subject-icon" aria-hidden="true" style="--subject:${Object.hasOwn(subjects, t.subject) ? subjects[t.subject] : '#65687d'}">${e(t.subject.slice(0, 1))}</span><span class="row-body"><small>${e(t.subject)}${teacher() && !grade ? ' · сдали ' + data.students.filter((p) => answers(t.id).some((a) => a.studentId === p.id)).length + ' из ' + data.students.length : ''}</small><strong>${e(t.title)}</strong></span><span class="status" data-tone="${tone}">${grade ? `<b class="grade">${e(s.review.grade)}</b>` : `<span>${status}${teacher() && status === 'На проверке' ? ' · ' + answers(t.id).filter((x) => !x.review).length : ''}</span>`}<small>${grade ? dateLabel(s.review.at) : 'до ' + dateLabel(t.due)}</small></span></button>`;
 }
 const empty = (s) => `<p class="empty">${s}</p>`;
-let weekShift = todayIndex() > 4 ? 1 : 0;
+let weekShift = 0;
 const selectedDate = (day) => dateKey(weekShift * 7 + day - todayIndex());
 const dayLoad = (day) =>
   tasks()
-    .filter((t) => t.due === selectedDate(day) && (teacher() || !sub(t.id)))
+    .filter((t) => t.due === selectedDate(day) && (teacher() || needsWork(sub(t.id))))
     .reduce((n, t) => n + (t.minutes || 20), 0);
 function weekStrip() {
   const m = selectedDate(0),
@@ -84,7 +106,7 @@ function weekStrip() {
     <div class="load-label">ДЗ к этой дате <b>${dayLoad(selectedDay) ? '≈ ' + dayLoad(selectedDay) + ' мин' : 'нет заданий'}</b></div>`;
 }
 const classLessons = (day) =>
-  data.lessons.filter((l) => l.day === day && l.classId === '7А').sort((a, b) => a.time.localeCompare(b.time));
+  data.lessons.filter((l) => l.day === day).sort((a, b) => a.time.localeCompare(b.time));
 const timeMinutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 const nowMinutes = () => new Date().getHours() * 60 + new Date().getMinutes();
 function lessonList(day) {
@@ -96,13 +118,23 @@ function lessonList(day) {
         .map((l) => {
           const active = current === l,
             past = selectedDate(day) < dateKey() || (today && timeMinutes(l.time) + 45 <= nowMinutes());
-          return `<div class="lesson ${active ? 'current' : past ? 'past' : ''}"><time>${e(l.time)}</time><i aria-hidden="true"></i><b>${e(l.subject)}${active ? '<em>' + (timeMinutes(l.time) > nowMinutes() ? 'Следующий урок' : 'Идёт урок') + '</em>' : ''}</b><small>каб. ${e(l.room)}</small>${teacher() && page() === 'schedule' ? `<button class="link" data-lesson="${e(l.id)}" aria-label="Изменить урок ${e(l.subject)} в ${e(l.time)}">Изменить</button>` : ''}</div>`;
+          return `<div class="lesson ${active ? 'current' : past ? 'past' : ''}"><time>${e(l.time)}</time><i aria-hidden="true"></i><b>${e(l.subject)}${active ? '<em>' + (timeMinutes(l.time) > nowMinutes() ? 'Следующий урок' : 'Идёт урок') + '</em>' : ''}</b><small>каб. ${e(l.room)}</small>${canTeach(l.subject) && page() === 'schedule' ? `<button class="link" data-lesson="${e(l.id)}" aria-label="Изменить урок ${e(l.subject)} в ${e(l.time)}">Изменить</button>` : ''}</div>`;
         })
         .join('')
     : empty('В этот день уроков нет.');
 }
+function setupGuide() {
+  if (!teacher() || (data.tasks.length && data.lessons.length && data.students.length)) return '';
+  const actions = [];
+  if (admin() && !data.students.length) actions.push('<a href="#admin">Назначить участников</a>');
+  if (!data.lessons.length) actions.push('<button class="link" data-action="lesson">Добавить урок</button>');
+
+  return actions.length
+    ? `<section class="setup"><h2>Начало работы · ${e(data.classId)}</h2><p class="hint">${admin() ? 'Ученики и учителя входят на сайте или через бота. Назначь им класс и предметы в разделе «Участники».' : 'Доступные предметы · ' + e(currentClass().subjects.join(', '))}</p><div class="actions">${actions.join('')}</div></section>`
+    : '';
+}
 function dayView() {
-  const open = tasks().filter((t) => !sub(t.id)),
+  const open = tasks().filter((t) => needsWork(sub(t.id))),
     pending = tasks().filter((t) => label(t) === 'На проверке');
   const weekend = todayIndex() > 4;
   const beforeEnd = classLessons(todayIndex()).some((l) => timeMinutes(l.time) + 45 > nowMinutes());
@@ -119,7 +151,7 @@ function dayView() {
           : 'После уроков';
   const date = selectedDate(selectedDay);
   const agenda = `<section class="schedule-panel"><div class="sectionhead"><h2>Расписание</h2><a href="#schedule">Подробнее</a></div>${weekStrip()}<h3>Уроки · ${prettyDate(date)}</h3>${lessonList(selectedDay)}</section>`;
-  const due = tasks().filter((t) => t.due === date && (teacher() || !sub(t.id)));
+  const due = tasks().filter((t) => t.due === date && (teacher() || needsWork(sub(t.id))));
   const others = list.filter((t) => teacher() || t.due !== date);
   const homework = `<section class="homework">
     <div class="sectionhead"><h2>${teacher() ? 'На проверке' : 'Задания'}</h2><a href="#tasks">Все задания</a></div>
@@ -128,7 +160,9 @@ function dayView() {
     ${others
       .slice(0, 5)
       .map((t) => row(t))
-      .join('')}${!list.length ? empty(teacher() ? 'Все работы проверены.' : 'Все задания сданы.') : ''}
+      .join(
+        '',
+      )}${!list.length ? empty(teacher() ? 'Нет работ на проверке.' : tasks().length ? 'Все задания сданы.' : 'Новых заданий пока нет.') : ''}
     ${teacher() ? '<button class="btn issue" data-action="create">Выдать задание</button>' : ''}
     ${
       !teacher() && pending.length
@@ -138,133 +172,231 @@ function dayView() {
             .join('')}`
         : ''
     }</section>`;
-  return `<h1>${heading}</h1><p class="lead date-lead">${dateLabel(dateKey(), { weekday: 'long', day: 'numeric', month: 'long' })} · ${e(data.me.name)} · 7А</p><div class="columns">${firstSchedule ? agenda + homework : homework + agenda}</div>`;
+  return `<h1>${heading}</h1><p class="lead date-lead">${dateLabel(dateKey(), { weekday: 'long', day: 'numeric', month: 'long' })} · ${e(data.me.name)} · ${e(data.classId)}</p>${setupGuide()}<div class="columns">${firstSchedule ? agenda + homework : homework + agenda}</div>`;
 }
 function scheduleView() {
-  const due = tasks().filter((t) => t.due === selectedDate(selectedDay) && (teacher() || !sub(t.id)));
-  return `<div class="titlebar"><h1>Расписание</h1>${teacher() ? '<button class="btn" data-action="lesson">Добавить урок</button>' : ''}</div><p class="lead">7А класс · уроки повторяются каждую неделю</p>
+  const due = tasks().filter((t) => t.due === selectedDate(selectedDay) && (teacher() || needsWork(sub(t.id))));
+  return `<div class="titlebar"><h1>Расписание</h1>${teacher() ? '<button class="btn" data-action="lesson">Добавить урок</button>' : ''}</div><p class="lead">${classLabel()} · уроки повторяются каждую неделю</p>
   <div class="columns"><section class="schedule-panel">${weekStrip()}<h3>Уроки · ${prettyDate(selectedDate(selectedDay))}</h3>${lessonList(selectedDay)}</section>
   <section class="homework"><h2>К ${dateLabel(selectedDate(selectedDay))}</h2><p class="lead">Полоски под датами показывают примерное время ${teacher() ? 'на все задания' : 'на несданные задания'}. Оранжевая — больше часа.</p>${due.map((t) => row(t)).join('') || empty('Все задания на эту дату закрыты или ещё не выданы.')}</section></div>`;
 }
 
 function tasksView() {
-  const items = tasks().filter((t) => filter === 'Все' || label(t) === filter);
-  return `<div class="titlebar"><h1>Задания</h1>${teacher() ? '<button class="btn" data-action="create">Выдать задание</button>' : ''}</div><p class="lead">7А класс</p><div class="filters" aria-label="Статус работы">${['Все', 'К сдаче', 'Просрочено', 'На проверке', 'Проверено'].map((k) => `<button data-filter="${k}" aria-pressed="${filter === k}">${k}</button>`).join('')}</div>${items.map((t) => row(t)).join('') || empty('Заданий с таким статусом пока нет.')}`;
+  const statuses = ['Все', 'К сдаче', 'Просрочено', 'На проверке', 'На доработке', 'Проверено'];
+  const items = tasks().filter(
+    (t) => (!subjectFilter || t.subject === subjectFilter) && (filter === 'Все' || label(t) === filter),
+  );
+  return `<div class="titlebar"><h1>Задания</h1>${teacher() ? '<button class="btn" data-action="create">Выдать задание</button>' : ''}</div>
+    <div class="tools">${chooseSubject('subject-filter', subjectFilter)}<input type="search" aria-label="Поиск заданий" id="task-search" placeholder="Поиск по названию или условию" value="${e(taskSearch)}"></div>
+    <div class="filters" aria-label="Статус работы">${statuses.map((k) => `<button data-filter="${k}" aria-pressed="${filter === k}">${k}</button>`).join('')}</div>
+    <div id="task-rows">${items.map((t) => row(t)).join('')}</div><p id="no-tasks" class="empty" hidden>Подходящих заданий пока нет.</p>`;
+}
+function searchRows() {
+  const matches = (text, query) => text.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'));
+  if ($('#task-rows')) {
+    const byId = new Map(tasks().map((t) => [t.id, t]));
+    for (const b of document.querySelectorAll('#task-rows .row')) {
+      const t = byId.get(b.dataset.task);
+      b.hidden = !matches([t.title, t.body, t.subject].join(' '), taskSearch);
+    }
+    $('#no-tasks').hidden = !!$('#task-rows .row:not([hidden])');
+  }
+  if ($('#member-search')) {
+    for (const item of document.querySelectorAll('.member'))
+      item.hidden = !matches(item.textContent, memberSearch);
+    $('#no-members').hidden = !!$('.member:not([hidden])');
+  }
 }
 function diaryView() {
   const pupils = [...data.students];
-  for (const s of data.submissions)
+  for (const s of [...data.submissions, ...data.marks])
     if (!pupils.some((p) => p.id === s.studentId)) pupils.push({ id: s.studentId, name: s.name });
   if (teacher() && !pupils.some((p) => p.id === studentId)) studentId = pupils[0]?.id || '';
-  const student = teacher()
-    ? '<label class="picker">Ученик<select id="pupil">' +
-      pupils
-        .map((p) => `<option value="${e(p.id)}" ${p.id === studentId ? 'selected' : ''}>${e(p.name)}</option>`)
-        .join('') +
-      '</select></label>'
-    : e(data.me.name);
   if (teacher() && !pupils.length) return '<h1>Журнал</h1>' + empty('В классе пока нет учеников.');
-
-  const graded = tasks()
-    .filter((t) => sub(t.id)?.review)
-    .sort((a, b) => sub(b.id).review.at.localeCompare(sub(a.id).review.at));
-  const avg = graded.length
-    ? (graded.reduce((acc, t) => acc + sub(t.id).review.grade, 0) / graded.length).toLocaleString('ru-RU', {
+  const pupil = teacher()
+    ? `<label>Ученик<select id="pupil">${pupils.map((p) => `<option value="${e(p.id)}" ${p.id === studentId ? 'selected' : ''}>${e(p.name)}</option>`).join('')}</select></label>`
+    : e(data.me.name);
+  const entries = tasks()
+    .filter((t) => sub(t.id)?.review?.grade)
+    .map((t) => ({
+      subject: t.subject,
+      grade: sub(t.id).review.grade,
+      at: sub(t.id).review.at,
+      html: row(t, true),
+    }));
+  for (const g of data.marks.filter((g) => g.studentId === (teacher() ? studentId : data.me.id))) {
+    entries.push({
+      subject: g.subject,
+      grade: g.grade,
+      at: g.day,
+      html: `<button class="row" data-mark="${e(g.id)}"><span class="row-body"><small>${e(g.subject)} · На уроке</small><strong>${e(g.title)}</strong></span><span class="status"><b class="grade">${g.grade}</b><small>${dateLabel(g.day)}</small></span></button>`,
+    });
+  }
+  const visible = entries
+    .filter((item) => !journalSubject || item.subject === journalSubject)
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const avg = visible.length
+    ? (visible.reduce((sum, g) => sum + g.grade, 0) / visible.length).toLocaleString('ru-RU', {
         maximumFractionDigits: 2,
       })
     : '—';
-  return `<h1>${teacher() ? 'Журнал' : 'Дневник'}</h1><div class="lead">${student}</div><p class="summary">Средний балл за все работы &nbsp;<strong>${avg}</strong></p>${graded.map((t) => row(t, true)).join('') || empty('После проверки здесь появится первая оценка.')}`;
+  return `<div class="titlebar"><h1>${teacher() ? 'Журнал' : 'Дневник'}</h1>${teacher() && data.students.some((p) => p.id === studentId) ? '<button class="btn" data-action="newMark">Поставить оценку</button>' : ''}</div>
+    <div class="tools">${pupil}<label>Предмет${chooseSubject('journal-subject', journalSubject)}</label></div>
+    <p class="summary">Средний балл &nbsp;<strong>${avg}</strong> · Оценок ${visible.length}</p>
+    ${visible.map((v) => v.html).join('') || empty('По выбранным предметам ещё нет оценок.')}`;
 }
 function render() {
   if (!data) return;
   if (!data.tasks) return waiting();
   document.body.classList.remove('gate');
   $('#manage').hidden = !admin();
-  $('.class-label').textContent = '7А класс · ' + roles[data.me.role];
+  $('.class-label').textContent = data.classId + ' класс · ' + roles[data.me.role];
   $('.rail-note').textContent = data.me.name;
-  if (page() === 'admin') {
-    document.title = 'Участники · School System';
-    $('#main').innerHTML = adminView();
-    if (!$('nav').childElementCount) $('nav').innerHTML = '<a href="#day">К дневнику</a>';
-    else $('nav [aria-current]')?.removeAttribute('aria-current');
-    return;
-  }
-
+  $('#classbar').hidden = !teacher();
+  $('#classbar').innerHTML = teacher()
+    ? `<label>Класс<select id="class-switch">${options(
+        data.classes.map((c) => c.name),
+        data.classId,
+      )}</select></label><span>${admin() ? 'Все предметы' : e(currentClass().subjects.join(' · '))}</span>${admin() ? '<button class="link" data-action="newClass">Добавить класс</button>' : ''}`
+    : '';
   const current = page();
-  document.title = (teacher() && current === 'diary' ? 'Журнал' : tabs[current]) + ' · School System';
+  document.title =
+    current === 'admin'
+      ? 'Участники · School System'
+      : (teacher() && current === 'diary' ? 'Журнал' : tabs[current]) + ' · School System';
   $('nav').innerHTML = Object.entries(tabs)
     .map(
       ([k, v]) =>
         `<a href="#${k}" ${k === current ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icons[k]}</svg><span>${teacher() && k === 'diary' ? 'Журнал' : v}</span></a>`,
     )
     .join('');
-  $('#main').innerHTML = { day: dayView, tasks: tasksView, schedule: scheduleView, diary: diaryView }[current]();
+  $('#main').innerHTML = {
+    admin: adminView,
+    day: dayView,
+    tasks: tasksView,
+    schedule: scheduleView,
+    diary: diaryView,
+  }[current]();
+  searchRows();
 }
 function show(html) {
   $('#error').textContent = '';
+  clearMedia();
   $('#inside').innerHTML = html;
   if (!$('#sheet').open) $('#sheet').showModal();
+  $('#sheet').scrollTop = 0;
 }
-const opts = Object.keys(subjects)
-  .map((s) => `<option>${s}</option>`)
-  .join('');
+const gradeSelect = (value, allowRedo = false) =>
+  `<label>Оценка<select name="grade" required><option value="">Выбери оценку</option>${options(['5', '4', '3', '2'], String(value))}${allowRedo ? '<option value="redo">Вернуть на доработку без оценки</option>' : ''}</select></label>`;
+function markForm(g = null) {
+  const pupil = g?.name || data.students.find((p) => p.id === studentId)?.name;
+  const info = `<p class="meta">${classLabel()} · ${e(pupil)}</p>`;
+  if (g && (!teacher() || !canEdit(g)))
+    return show(
+      info +
+        `<h2 id="modal-title">${e(g.title)}</h2><p class="detail-meta">${e(g.subject)} · ${dateLabel(g.day)}</p><div class="feedback"><strong>Оценка · ${g.grade}</strong><p class="prose">${e(g.comment)}</p><small>${e(g.authorName)}</small></div>`,
+    );
+  show(
+    info +
+      `<h2 id="modal-title">${g ? 'Изменить оценку' : 'Оценка за урок'}</h2><form id="mark-form" data-id="${e(g?.id)}">
+ <label>Предмет<select name="subject">${options(g ? [g.subject] : currentClass().subjects, g?.subject || journalSubject)}</select></label>
+ <label>Дата урока<input type="date" name="day" required value="${e(g?.day || dateKey())}"></label>
+ <label>За что оценка<input name="title" maxlength="120" required placeholder="Например, устный ответ" value="${e(g?.title)}"></label>
+ ${gradeSelect(g?.grade)}<label>Комментарий<textarea name="comment" maxlength="4000">${e(g?.comment)}</textarea></label>
+ <div class="actions"><button class="btn">Сохранить оценку</button>${g ? '<button class="link danger" type="button" data-action="removeMark">Удалить оценку</button>' : ''}</div></form>`,
+  );
+}
+function attachmentFields(previous = []) {
+  return `<label>Прикрепить файлы<input name="attachments" type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/webm,video/quicktime,audio/*"></label>
+ <p class="hint">PDF, фото, видео или аудио. До трёх файлов по 15 МБ.</p>
+ ${previous.length ? `<p class="hint">Новые файлы заменят прежние. Сейчас прикреплены ${previous.map((f) => e(f.name)).join(', ')}.</p><label class="check"><input name="clearFiles" type="checkbox">Убрать прежние файлы</label>` : ''}`;
+}
+const mediaURLs = new Set();
+function clearMedia() {
+  for (const url of mediaURLs) URL.revokeObjectURL(url);
+  mediaURLs.clear();
+}
+$('#sheet').addEventListener('close', clearMedia);
+const fileButtons = (files) =>
+  files
+    .map(
+      (f) =>
+        `<button class="file" type="button" data-file="${e(f.id)}">Скачать · ${e(f.name)} (${Math.max(1, Math.round(f.size / 1024))} КБ)</button>${/^(image|audio|video)\//.test(f.type) ? `<button type="button" class="link preview" data-preview="${e(f.id)}">Посмотреть в дневнике</button>` : ''}`,
+    )
+    .join('');
 function createForm(lesson = false, existing = null) {
   if (!teacher()) return;
-  opened = null;
-  show(
-    `<p class="detail-meta">7А класс</p><h2 id="modal-title">${existing ? 'Изменить урок' : lesson ? 'Новый урок' : 'Новое задание'}</h2><form id="${lesson ? 'lesson-form' : 'task-form'}"><label>Предмет<select name="subject">${opts}</select></label>${lesson ? `<label>День недели<select name="day">${week.map((s, i) => `<option value="${i}" ${selectedDay === i ? 'selected' : ''}>${s}</option>`).join('')}</select></label><label>Начало<input required type="time" name="time"></label><label>Кабинет<input required maxlength="20" name="room"></label>` : `<label>Название<input required maxlength="120" name="title"></label><label>Что нужно сделать<textarea required maxlength="8000" name="body"></textarea></label><label>Примерное время на задание, мин<input name="minutes" type="number" min="1" max="360" required value="20"></label><label>Сдать до конца дня<input required type="date" name="due" value="${dateKey(1)}"></label>`}<button class="btn">${existing ? 'Сохранить урок' : lesson ? 'Добавить урок' : 'Выдать задание'}</button></form>`,
-  );
+  const allowed = currentClass().subjects;
+  const heading = lesson
+    ? existing
+      ? 'Изменить урок'
+      : 'Новый урок'
+    : existing
+      ? 'Изменить задание'
+      : 'Новое задание';
+  show(`<p class="detail-meta">${classLabel()}</p><h2 id="modal-title">${heading}</h2>
+  <form id="${lesson ? 'lesson' : 'task'}-form">
+    <label>Предмет<select name="subject">${options(existing && !lesson ? [existing.subject] : allowed, existing?.subject || subjectFilter)}</select></label>
+    ${
+      lesson
+        ? `<label>День недели<select name="day">${week.map((s, i) => `<option value="${i}" ${selectedDay === i ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+    <label>Начало<input required type="time" name="time"></label><label>Кабинет<input required maxlength="20" name="room"></label>`
+        : `<label>Название<input required maxlength="120" name="title"></label><label>Что нужно сделать<textarea required maxlength="8000" name="body"></textarea></label>
+    <label>Примерное время на задание, мин<input name="minutes" type="number" min="1" max="360" required value="20"></label>
+    <label>Сдать до конца дня<input required type="date" name="due" value="${dateKey(1)}"></label>${attachmentFields(existing?.files)}`
+    }
+    <div class="actions"><button class="btn">${existing ? 'Сохранить изменения' : lesson ? 'Добавить урок' : 'Выдать задание'}</button>
+    ${existing && lesson ? '<button type="button" class="link danger" data-action="removeLesson">Удалить урок</button>' : ''}</div></form>`);
   if (existing) {
-    const form = $('#lesson-form');
+    const form = $('#inside form');
     form.dataset.editId = existing.id;
     form.dataset.revision = existing.revision;
-    form.insertAdjacentHTML(
-      'beforeend',
-      ' <button type="button" class="link danger" data-action="removeLesson">Удалить урок</button>',
-    );
-    for (const k of ['subject', 'day', 'room', 'time']) form.elements[k].value = existing[k];
+    for (const k of lesson ? ['day', 'room', 'time'] : ['title', 'body', 'minutes', 'due'])
+      form.elements[k].value = existing[k];
   }
 }
 function taskDetail(id, editing = false, selected = '') {
+  const t = tasks().find((x) => x.id === id);
+  if (!t) return;
   const group = answers(id);
   if (teacher())
     studentId =
       selected ||
       (page() === 'diary' && sub(id) ? studentId : (group.find((x) => !x.review) || group[0])?.studentId || '');
-  const t = tasks().find((x) => x.id === id);
-  if (!t) return;
   opened = id;
-  edit = editing;
   const s = sub(id),
-    r = s?.review,
-    files = s?.files || [];
-  const attachmentList = files
-    .map(
-      (f) =>
-        `<button class="file" data-file="${e(f.id)}">Скачать · ${e(f.name)} (${Math.max(1, Math.round(f.size / 1024))} КБ)</button>`,
-    )
-    .join('');
-  let content = `<p class="meta">${e(t.subject)} · 7А</p><h2 id="modal-title">${e(t.title)}</h2><p class="detail-meta">${label(t)} · до ${dateLabel(t.due)}, 23:59 · ≈ ${e(t.minutes || 20)} мин</p><p class="prose">${e(t.body)}</p>`;
-  if (teacher() && group.length)
-    content += `<label>Ответы · ${group.length}<select id="answer">${group.map((x) => `<option value="${e(x.studentId)}" ${x.studentId === studentId ? 'selected' : ''}>${e(x.name)} · ${x.review ? 'оценка ' + x.review.grade : 'на проверке'}</option>`).join('')}</select></label>`;
+    r = s?.review;
+  let content = `<p class="meta">${e(t.subject)} · ${e(data.classId)} · ${e(t.authorName)}</p>
+    <h2 id="modal-title">${e(t.title)}</h2><p class="detail-meta">${label(t)} · до ${dateLabel(t.due)}, 23:59 · ≈ ${t.minutes} мин</p>
+    <p class="prose">${e(t.body)}</p>${fileButtons(t.files)}`;
+  if (teacher()) {
+    const missing = data.students.filter((p) => !group.some((x) => x.studentId === p.id));
+    content += `<p class="hint">Сдали ${data.students.length - missing.length} из ${data.students.length} · На проверке ${group.filter((x) => !x.review).length}</p>`;
+    if (missing.length)
+      content += `<details><summary>Ещё не сдали · ${missing.length}</summary><p class="prose">${missing.map((p) => e(p.name)).join(', ')}</p></details>`;
+    if (group.length)
+      content += `<label>Ответы · ${group.length}<select id="answer">${group.map((x) => `<option value="${e(x.studentId)}" ${x.studentId === studentId ? 'selected' : ''}>${e(x.name)} · ${x.review?.grade ? 'оценка ' + x.review.grade : statusOf(t, x).toLowerCase()}</option>`).join('')}</select></label>`;
+  }
   if (s && !editing)
-    content += `<h3>${teacher() ? 'Работа · ' + e(s.name) : 'Твоя работа'}</h3><small class="detail-meta">Сдано ${dateLabel(s.at, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</small><p class="prose">${e(s.text)}</p>${attachmentList}`;
+    content += `<h3>${teacher() ? 'Работа · ' + e(s.name) : 'Твоя работа'}</h3>
+    <small class="detail-meta">Сдано ${dateLabel(s.at, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</small><p class="prose">${e(s.text)}</p>${fileButtons(s.files)}`;
   if (r)
-    content += `<div class="feedback"><strong>Оценка · ${e(r.grade)}</strong><p class="prose">${e(r.comment)}</p><small>${e(r.name || 'Учитель')} · ${dateLabel(r.at)}</small></div>`;
-  if (!teacher() && !r && (!s || editing))
-    content += `<form id="send-form"><label>Твой ответ<textarea name="text" maxlength="8000" placeholder="Напиши решение или приложи файл">${e(s?.text || '')}</textarea></label><label>Прикрепить файлы<input name="attachments" type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/webm,video/quicktime,audio/*"></label><p class="hint">Фото, видео или аудио. До 3 файлов, каждый до 15 МБ.${editing && files.length ? ' Новые файлы заменят предыдущие. Без выбора файлов сохранятся прежние.' : ''}</p><div class="actions"><button class="btn">${editing ? 'Сохранить ответ' : 'Сдать работу'}</button>${editing ? '<button type="button" class="link" data-action="cancel-edit">Отмена</button>' : ''}</div></form>`;
-  if (!teacher() && s && !r && !editing)
-    content +=
-      '<div class="actions"><button class="btn secondary" data-action="edit">Изменить ответ</button><button class="link danger" data-action="withdraw">Отозвать работу</button></div>';
-  if (teacher() && s && !r && s.studentId !== data.me.id)
-    content +=
-      '<form id="review-form"><label>Оценка<select name="grade" required><option value="">Выбери оценку</option><option>5</option><option>4</option><option>3</option><option>2</option></select></label><label>Комментарий ученику<textarea required maxlength="4000" name="comment"></textarea></label><button class="btn">Вернуть с оценкой</button></form>';
-  if (teacher() && s && !r && s.studentId === data.me.id)
-    content += empty('Проверить эту работу может другой учитель.');
+    content += `<div class="feedback"><strong>${r.grade ? 'Оценка · ' + r.grade : 'На доработке'}</strong><p class="prose">${e(r.comment)}</p><small>${e(r.name)} · ${dateLabel(r.at)}</small></div>`;
+  if (!teacher() && !r?.grade && (!s || editing)) {
+    content += `<form id="send-form"><label>Твой ответ<textarea name="text" maxlength="8000" placeholder="Напиши решение или приложи файл">${e(s?.text)}</textarea></label>
+    ${attachmentFields(s?.files)}<div class="actions"><button class="btn">${r ? 'Сдать повторно' : editing ? 'Сохранить ответ' : 'Сдать работу'}</button>
+    ${editing ? '<button type="button" class="link" data-action="cancel-edit">Отмена</button>' : ''}</div></form>`;
+  } else if (!teacher() && s && !r?.grade)
+    content += `<div class="actions"><button class="btn secondary" data-action="edit">${r ? 'Доработать ответ' : 'Изменить ответ'}</button>${!r ? '<button class="link danger" data-action="withdraw">Отозвать работу</button>' : ''}</div>`;
+  if (teacher() && s && s.studentId !== data.me.id) {
+    if (r && !editing) content += '<button class="link" data-action="edit">Изменить проверку</button>';
+    else
+      content += `<form id="review-form">${gradeSelect(r?.grade, true)}<label>Комментарий ученику<textarea required maxlength="4000" name="comment">${e(r?.comment)}</textarea></label><button class="btn">Отправить результат</button></form>`;
+  }
   if (teacher() && !s) content += empty('Пока нет ответов.');
-  if (teacher() && (admin() || t.authorId === data.me.id))
+  if (teacher() && canEdit(t))
     content +=
-      '<div class="actions"><button class="link danger" data-action="delete">Удалить задание</button></div>';
+      '<div class="actions"><button class="link" data-action="editTask">Изменить задание</button><button class="link danger" data-action="delete">Удалить задание</button></div>';
   show(content);
 }
 const bot =
@@ -278,6 +410,8 @@ function gate(title, body) {
   document.title = title + ' · School System';
   $('nav').innerHTML = '';
   $('#manage').hidden = true;
+  $('#classbar').hidden = true;
+  $('#classbar').replaceChildren();
   $('#main').innerHTML =
     `<section class="signin"><img width="58" height="58" alt="" src="icon.svg"><div class="brand">School System<span>.</span></div><h1>${title}</h1>${body}<p class="danger" id="gate-error" role="alert"></p></section>`;
 }
@@ -342,37 +476,67 @@ function waiting() {
       'Первый вход',
       `<p class="lead">Если ты входишь через Google, открой настройки на сайте и свяжи аккаунты командой /connect.</p>
     <button class="btn" data-action="site">Открыть сайт</button><button class="btn secondary" data-action="refresh">Проверить привязку</button>
-    <p class="hint">Или создай отдельный профиль Telegram для этого класса.</p><button class="link" data-action="join">Запросить роль через Telegram</button>`,
+    <p class="hint">Или создай отдельный профиль Telegram в дневнике.</p><button class="link" data-action="join">Запросить роль через Telegram</button>`,
     );
   const blocked = data.me.role === 'blocked';
   gate(
     blocked ? 'Доступ закрыт' : 'Заявка отправлена',
-    `<p class="lead">${e(data.me.name)} · 7А</p><p>${blocked ? 'Обратись к администратору класса.' : 'Администратор назначит тебе роль. Дневник откроется автоматически.'}</p>
+    `<p class="lead">${e(data.me.name)} · код профиля ${e(data.me.id.slice(0, 8))}</p><p>${blocked ? 'Обратись к администратору класса.' : 'Сообщи администратору свой класс и код профиля. После назначения роли дневник откроется автоматически.'}</p>
     <button class="btn" data-action="refresh">Проверить доступ</button>${!insideTelegram ? '<button class="link" data-action="logout">Выйти</button>' : ''}`,
   );
 }
 function adminView() {
   const pending = data.members.filter((p) => p.role === 'pending').length;
   return `<div class="titlebar"><h1>Участники</h1><button class="btn secondary" data-action="refresh">Обновить</button></div>
-    <p class="lead">7А класс · Всего ${data.members.length} · Ждут назначения ${pending}</p>
-    <p class="hint">До выдачи роли сверь с участником почту или код профиля из настроек. Учителя видят ответы всего класса.</p>
-    <div class="members">${data.members
-      .map(
-        (p) => `<div class="member"><div><strong>${e(p.name)}${p.id === data.me.id ? ' · Вы' : ''}</strong>
-      <small>${e(p.email || 'Telegram')}${p.email && p.linked ? ' · Telegram' : ''} · ${e(p.id.slice(0, 8))}</small></div>
-      ${p.owner || p.id === data.me.id ? '<span>Администратор</span>' : `<button class="btn secondary" data-person="${e(p.id)}">${roles[p.role]} ›</button>`}</div>`,
-      )
-      .join('')}</div>`;
+ <p class="lead">Всего ${data.members.length} · Ждут назначения ${pending}</p>
+ <section class="setup"><div class="sectionhead"><h2>${classLabel()}</h2><button class="link" data-action="editClass">Изменить предметы</button></div>
+ <p>${e(currentClass().subjects.join(' · '))}</p><p class="hint">Учеников в классе · ${data.students.length}</p></section>
+ <h2>Все классы</h2><p class="hint">Отправь участникам <a href="https://dodster2033.github.io/school-system-demo/">ссылку на дневник</a> или адрес бота ${bot}. После входа сверь почту или код профиля и назначь доступ.</p>
+ <div class="tools"><input type="search" aria-label="Поиск участников" placeholder="Имя, почта, код или класс" id="member-search" value="${e(memberSearch)}"></div>
+ <div class="members">${data.members
+   .map(
+     (p) => `<div class="member"><div><strong>${e(p.name)}${p.id === data.me.id ? ' · Вы' : ''}</strong>
+ <small>${e(p.email || 'Telegram')}${p.email && p.linked ? ' · Telegram' : ''} · ${e(p.id.slice(0, 8))}</small>
+ ${p.access.map((a) => `<small>${e(a.name)} ${e(a.subjects.join(', '))}</small>`).join('')}</div>
+ ${p.owner || p.id === data.me.id ? '<span>Администратор</span>' : `<button class="btn secondary" data-person="${e(p.id)}">${roles[p.role]} ›</button>`}</div>`,
+   )
+   .join('')}</div>
+ <p id="no-members" class="empty" hidden>Никого не нашли.</p>`;
+}
+function classForm(existing) {
+  show(`<h2 id="modal-title">${existing ? 'Предметы · ' + e(data.classId) : 'Новый класс'}</h2><form id="class-form" data-edit="${existing}">
+ ${existing ? '' : '<label>Название класса<input required name="name" maxlength="24" placeholder="Например, 8Б"></label>'}
+ <label>Предметы, по одному на строке<textarea name="subjects" required rows="9">${e(currentClass().subjects.join('\n'))}</textarea></label>
+ <p class="hint">Используй буквы, цифры, пробелы, точку, скобки и дефис. Нельзя убрать предмет, если по нему есть записи или назначен учитель.</p>
+ <button class="btn">${existing ? 'Сохранить предметы' : 'Создать класс'}</button></form>`);
+}
+function renderAccess() {
+  const role = $('#role-form').elements.role.value;
+  $('#student-access').hidden = role !== 'student';
+  $('#teacher-access').hidden = role !== 'teacher';
+  $('#student-access select').required = role === 'student';
 }
 function roleForm(p) {
-  show(`<h2 id="modal-title">Роль участника</h2><p class="prose">${e(p.name)} · ${e(p.email || 'Telegram')}</p>
-    <form id="role-form" data-id="${p.id}" data-previous="${p.role}"><label>Доступ к дневнику<select name="role">${Object.entries(
-      roles,
-    )
-      .map(([k, v]) => `<option value="${k}" ${k === p.role ? 'selected' : ''}>${v}</option>`)
-      .join('')}</select></label>
-    <p class="hint">Администратор может проверять работы и менять права других участников. Закрытие доступа сохранит работы и оценки.</p>
-    <div class="actions"><button class="btn">Сохранить роль</button></div></form>`);
+  show(`<h2 id="modal-title">Роль участника</h2><p class="prose">${e(p.name)} · ${e(p.email || 'Telegram')} · ${e(p.id.slice(0, 8))}</p>
+ <form id="role-form" data-id="${p.id}" data-previous="${p.role}">
+ <label>Доступ к дневнику<select name="role">${Object.entries(roles)
+   .map(([k, v]) => `<option value="${k}" ${k === p.role ? 'selected' : ''}>${v}</option>`)
+   .join('')}</select></label>
+ <label id="student-access">Класс ученика<select name="className">${options(
+   data.classes.map((c) => c.name),
+   p.access[0]?.name || data.classId,
+ )}</select></label>
+ <div id="teacher-access"><p class="hint">Отметь предметы отдельно для каждого класса. Учитель видит все уроки своих классов и только работы по отмеченным предметам.</p>
+ ${data.classes
+   .map((c, i) => {
+     const assigned = p.access.find((a) => a.name === c.name)?.subjects || [];
+     return `<details ${assigned.length || data.classId === c.name ? 'open' : ''}><summary>${e(c.name)} класс</summary>
+   <div class="checks">${c.subjects.map((s) => `<label class="check"><input type="checkbox" name="group${i}" value="${e(s)}" ${assigned.includes(s) ? 'checked' : ''}>${e(s)}</label>`).join('')}</div></details>`;
+   })
+   .join('')}</div>
+ <p class="hint">Администратор управляет всеми классами и правами. При закрытии доступа работы и оценки сохраняются.</p>
+ <button class="btn">Сохранить роль</button></form>`);
+  renderAccess();
 }
 let preview = null;
 function settingsForm() {
@@ -411,6 +575,21 @@ function cancelPreview() {
 $('#sheet').addEventListener('close', cancelPreview);
 document.addEventListener('change', (ev) => {
   const b = ev.target;
+  if (b.id === 'class-switch') {
+    const next = b.value;
+    b.value = data.classId;
+    if (!busy) guarded(() => loadDiary(next));
+    return;
+  }
+  if (b.id === 'subject-filter') {
+    subjectFilter = b.value;
+    render();
+  }
+  if (b.id === 'journal-subject') {
+    journalSubject = b.value;
+    render();
+  }
+  if (b.form?.id === 'role-form' && b.name === 'role') renderAccess();
   if (b.form?.id === 'settings-form') appearance.apply(Object.fromEntries(new FormData(b.form)));
   if (b.id === 'pupil') {
     studentId = b.value;
@@ -418,59 +597,59 @@ document.addEventListener('change', (ev) => {
   }
   if (b.id === 'answer') taskDetail(opened, false, b.value);
 });
+document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'task-search') taskSearch = ev.target.value;
+  else if (ev.target.id === 'member-search') memberSearch = ev.target.value;
+  else return;
+  searchRows();
+});
 function accept(next) {
+  if (data?.classId !== next.classId || data?.me?.revision !== next.me?.revision) {
+    subjectFilter = journalSubject = studentId = taskSearch = '';
+    filter = 'Все';
+    opened = null;
+    if ($('#sheet').open) $('#sheet').close();
+  }
   data = next;
-  if (data.me && online) appearance.apply(data.me, true);
-  $('#pair').hidden = !online || data.me?.source !== 'google' || data.me?.linked;
-  $('#sync').textContent = !online
-    ? 'Локальный пример'
-    : insideTelegram
-      ? 'Telegram · уведомления через /notify'
-      : 'Синхронизировано';
+  cloud.choose(data.classId);
+  try {
+    if (data.classId) sessionStorage.setItem('school:class', data.classId);
+    else sessionStorage.removeItem('school:class');
+  } catch {}
+  if (data.me) appearance.apply(data.me, true);
+  $('#pair').hidden = data.me?.source !== 'google' || data.me?.linked;
+  $('#sync').textContent = insideTelegram ? 'Telegram · уведомления через /notify' : 'Синхронизировано';
   render();
 }
-async function loadDiary() {
-  const d = await repository.open();
-  if (!online) Object.assign(d, { me: { name: 'Маша Иванова', role: 'student', id: 'masha' }, students: [] });
-  accept(d);
+async function loadDiary(group) {
+  accept(await cloud.open(group));
 }
 async function commit(action, payload, notice, files = []) {
-  if (online) {
-    await cloud.call(action, { payload: JSON.stringify(payload) }, files);
-    $('#sheet').close();
-    try {
-      await loadDiary();
-    } catch {
-      notify('Сохранено. Обнови страницу для синхронизации.');
-      return;
-    }
-  } else {
-    const old = sub(opened);
-    const add = files.map((blob) => ({ id: uid(), blob }));
-    const metadata = add.length
-      ? add.map(({ id, blob }) => ({ id, name: blob.name, size: blob.size, type: blob.type }))
-      : old?.files || [];
-    await localRepository.save(
-      data.rev,
-      (d) => {
-        d.submissions = d.submissions.filter((s) => s.taskId !== opened);
-        if (action === 'send')
-          d.submissions.push({
-            taskId: opened,
-            studentId: 'masha',
-            text: payload.text,
-            files: metadata,
-            at: new Date().toISOString(),
-            review: null,
-          });
-      },
-      add,
-      add.length || action === 'withdraw' ? old?.files.map((f) => f.id) || [] : [],
-    );
-    $('#sheet').close();
-    await loadDiary();
+  await cloud.call(action, { payload: JSON.stringify(payload) }, files);
+  $('#sheet').close();
+  try {
+    await loadDiary(action === 'class' ? payload.name : undefined);
+    notify(notice);
+  } catch {
+    $('#sync').textContent = 'Нет связи с сервером';
+    notify('Сохранено. Обнови страницу для синхронизации.');
   }
-  notify(notice);
+}
+function validateFiles(form) {
+  const files = [...form.elements.attachments.files];
+  if (files.length > 3 || files.some((f) => f.size > 15 * 1024 * 1024))
+    throw Error('Выбери до трёх файлов размером не больше 15 МБ каждый.');
+  if (
+    files.some(
+      (f) =>
+        !f.size ||
+        !/^(application\/pdf|image\/(jpeg|png|webp|heic|heif)|video\/(mp4|webm|quicktime)|audio\/[a-z0-9.+-]+)$/i.test(
+          f.type,
+        ),
+    )
+  )
+    throw Error('Выбери непустой PDF, фото, видео или аудио поддерживаемого формата.');
+  return files;
 }
 async function handleSubmit(form) {
   const fd = new FormData(form),
@@ -499,32 +678,79 @@ async function handleSubmit(form) {
     notify('Оформление сохранено');
     return;
   }
+  if (form.id === 'class-form' && admin()) {
+    const edit = form.dataset.edit === 'true';
+    const name = edit ? data.classId : get('name').replace(/\s+/g, ' ');
+    const list = get('subjects')
+      .split('\n')
+      .map((s) => s.trim().replace(/\s+/g, ' '))
+      .filter(Boolean);
+    if (!list.length || list.length > 80 || new Set(list.map((s) => s.toLowerCase())).size !== list.length)
+      throw Error('Укажи от 1 до 80 разных предметов.');
+    return commit(
+      'class',
+      { name, subjects: list, edit, previous: currentClass().subjects },
+      edit ? 'Предметы обновлены' : 'Класс создан',
+    );
+  }
   if (form.id === 'role-form' && admin()) {
+    const p = data.members.find((m) => m.id === form.dataset.id),
+      role = get('role');
     if (
-      get('role') === 'admin' &&
-      form.dataset.previous !== 'admin' &&
-      !confirm('Дать участнику право управлять ролями всего класса?')
+      role === 'admin' &&
+      p.role !== 'admin' &&
+      !confirm('Разрешить управление всеми классами и правами участников?')
     )
       return;
+    const access =
+      role === 'student'
+        ? [{ name: get('className'), subjects: [] }]
+        : role === 'teacher'
+          ? data.classes
+              .map((c, i) => ({ name: c.name, subjects: fd.getAll('group' + i) }))
+              .filter((c) => c.subjects.length)
+          : [];
+    if (role === 'teacher' && !access.length) throw Error('Выбери хотя бы один предмет в классе.');
+    return commit('role', { id: p.id, previous: p.role, revision: p.revision, role, access }, 'Доступ обновлён');
+  }
+  if (form.id === 'mark-form' && teacher()) {
+    const g = data.marks.find((m) => m.id === form.dataset.id);
+    if (!get('title')) throw Error('Укажи, за что поставлена оценка.');
+    journalSubject = '';
     return commit(
-      'role',
-      { id: form.dataset.id, previous: form.dataset.previous, role: get('role') },
-      'Роль сохранена',
+      'mark',
+      {
+        id: g?.id,
+        revision: g?.revision,
+        studentId: g?.studentId || studentId,
+        subject: get('subject'),
+        title: get('title'),
+        grade: Number(get('grade')),
+        day: get('day'),
+        comment: get('comment'),
+      },
+      'Оценка сохранена',
     );
   }
   if (form.id === 'task-form' && teacher()) {
     if (!get('title') || !get('body')) throw Error('Заполни название и условие.');
+    const files = validateFiles(form);
     filter = 'Все';
+    subjectFilter = taskSearch = '';
     return commit(
       'task',
       {
+        id: form.dataset.editId,
+        revision: form.dataset.revision,
         subject: get('subject'),
         title: get('title'),
         body: get('body'),
         due: get('due'),
         minutes: Number(get('minutes')),
+        clearFiles: fd.has('clearFiles'),
       },
-      'Задание выдано классу',
+      form.dataset.editId ? 'Задание изменено' : 'Задание выдано классу',
+      files,
     );
   }
   if (form.id === 'lesson-form' && teacher()) {
@@ -545,30 +771,26 @@ async function handleSubmit(form) {
   const taskId = opened,
     s = sub(taskId),
     revision = s?.revision;
-  if (form.id === 'send-form' && !teacher() && !s?.review) {
-    const files = [...form.elements.attachments.files],
-      text = get('text');
-    if (files.length > 3 || files.some((f) => f.size > 15 * 1024 * 1024))
-      throw Error('Выбери до трёх файлов размером не больше 15 МБ каждый.');
-    if (
-      files.some(
-        (f) =>
-          !f.size ||
-          !/^(image\/(jpeg|png|webp|heic|heif)|video\/(mp4|webm|quicktime)|audio\/[a-z0-9.+-]+)$/i.test(f.type),
-      )
-    )
-      throw Error('Выбери непустой файл фото, видео или аудио поддерживаемого формата.');
-    if (!text && !files.length && !s?.files.length) throw Error('Напиши ответ или прикрепи файл.');
-    return commit('send', { taskId, revision, text }, 'Работа отправлена на проверку', files);
+  if (form.id === 'send-form' && !teacher() && !s?.review?.grade) {
+    const files = validateFiles(form),
+      text = get('text'),
+      clearFiles = fd.has('clearFiles');
+    if (!text && !files.length && (!s?.files.length || clearFiles)) throw Error('Напиши ответ или прикрепи файл.');
+    return commit(
+      'send',
+      { taskId, taskRevision: tasks().find((t) => t.id === taskId).revision, revision, text, clearFiles },
+      'Работа отправлена на проверку',
+      files,
+    );
   }
-  if (form.id === 'review-form' && teacher() && s && !s.review) {
-    const grade = Number(get('grade')),
+  if (form.id === 'review-form' && teacher() && s) {
+    const grade = get('grade') === 'redo' ? null : Number(get('grade')),
       comment = get('comment');
-    if (![2, 3, 4, 5].includes(grade) || !comment) throw Error('Выбери оценку и напиши комментарий.');
+    if (![null, 2, 3, 4, 5].includes(grade) || !comment) throw Error('Выбери результат и напиши комментарий.');
     return commit(
       'review',
       { taskId, studentId: s.studentId, revision, grade, comment },
-      'Оценка и комментарий в дневнике',
+      grade ? 'Оценка и комментарий в дневнике' : 'Работа возвращена на доработку',
     );
   }
 }
@@ -620,7 +842,7 @@ document.addEventListener('click', (ev) => {
   }
   if (action === 'privacy')
     return show(
-      `<h2 id="modal-title">Данные дневника</h2><p class="prose">При входе Google передаёт имя, адрес почты и идентификатор аккаунта. При входе через Telegram сохраняются имя и идентификатор для связи с ботом.</p><p class="prose">Профиль, настройки, задания, ответы, файлы и оценки хранятся в Supabase в Европе. Администратор видит список участников и назначает роли. Ответы видят их автор, учителя и администраторы.</p><p class="prose">Для апробации используй учебные примеры без личных документов. Запросить удаление данных можно у администратора класса.</p>`,
+      `<h2 id="modal-title">Данные дневника</h2><p class="prose">При входе Google передаёт имя, адрес почты и идентификатор аккаунта. При входе через Telegram сохраняются имя и идентификатор для связи с ботом.</p><p class="prose">Профиль, настройки, задания, ответы, файлы и оценки хранятся в Supabase в Европе. Администратор видит список участников и назначает роли. Ответы видят их автор, учителя назначенного предмета в этом классе и администраторы.</p><p class="prose">Не загружай личные документы. Запросить удаление данных можно у администратора класса.</p>`,
     );
   if (action === 'login') return show('<h2 id="modal-title">Вход через Telegram</h2>' + codeForm(false));
   if (action === 'logout') return guarded(() => cloud.logout());
@@ -640,6 +862,19 @@ document.addEventListener('click', (ev) => {
       await cloud.call('join');
       await loadDiary();
     });
+  if (action === 'newClass' && admin()) return classForm(false);
+  if (action === 'editClass' && admin()) return classForm(true);
+  if (action === 'editTask' && teacher())
+    return createForm(
+      false,
+      tasks().find((t) => t.id === opened),
+    );
+  if (action === 'newMark' && teacher()) return markForm();
+  if (b.dataset.mark) return markForm(data.marks.find((g) => g.id === b.dataset.mark));
+  if (action === 'removeMark' && teacher() && confirm('Удалить оценку за урок?')) {
+    const g = data.marks.find((g) => g.id === $('#mark-form').dataset.id);
+    return guarded(() => commit(action, { id: g.id, revision: g.revision }, 'Оценка удалена'));
+  }
   if (person && admin()) return roleForm(data.members.find((m) => m.id === person));
   if (nextFilter) {
     filter = nextFilter;
@@ -671,14 +906,37 @@ document.addEventListener('click', (ev) => {
     return guarded(() => commit('unpair', {}, 'Telegram отключён'));
   }
   if (action === 'create' || action === 'lesson') return createForm(action === 'lesson');
-  if (action === 'edit' || action === 'cancel-edit') return taskDetail(opened, action === 'edit');
+  if (action === 'edit' || action === 'cancel-edit') return taskDetail(opened, action === 'edit', studentId);
+  if (b.dataset.preview)
+    return guarded(async () => {
+      const f = [...tasks().find((t) => t.id === opened).files, ...(sub(opened)?.files || [])].find(
+        (x) => x.id === b.dataset.preview,
+      );
+      const media = document.createElement(
+        f.type.startsWith('image/') ? 'img' : f.type.startsWith('audio/') ? 'audio' : 'video',
+      );
+      const blob = await cloud.readFile(f.id);
+      if (!b.isConnected) return;
+      media.src = URL.createObjectURL(blob.slice(0, blob.size, f.type));
+      mediaURLs.add(media.src);
+      media.alt = f.name;
+      media.controls = true;
+      media.playsInline = true;
+      media.className = 'attachment';
+      media.onerror = () => {
+        media.replaceWith('Предпросмотр недоступен. Скачай файл для просмотра.');
+      };
+      b.replaceWith(media);
+    });
   if (file)
     return guarded(async () => {
-      const blob = await repository.readFile(file);
+      const blob = await cloud.readFile(file);
       if (!blob) throw Error('Вложение недоступно.');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = sub(opened).files.find((f) => f.id === file).name;
+      a.download = [...tasks().find((t) => t.id === opened).files, ...(sub(opened)?.files || [])].find(
+        (f) => f.id === file,
+      ).name;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     });
@@ -687,7 +945,9 @@ document.addEventListener('click', (ev) => {
     return guarded(() => commit(action, { id, revision }, 'Урок удалён'));
   }
   if (action === 'delete' && teacher() && confirm('Удалить задание вместе с ответами и оценками?'))
-    return guarded(() => commit(action, { id: opened }, 'Задание удалено'));
+    return guarded(() =>
+      commit(action, { id: opened, revision: tasks().find((t) => t.id === opened).revision }, 'Задание удалено'),
+    );
   if (
     action === 'withdraw' &&
     !teacher() &&
@@ -695,7 +955,17 @@ document.addEventListener('click', (ev) => {
     !sub(opened).review &&
     confirm('Отозвать ответ и удалить его вложения?')
   )
-    return guarded(() => commit(action, { taskId: opened, revision: sub(opened).revision }, 'Ответ отозван'));
+    return guarded(() =>
+      commit(
+        action,
+        {
+          taskId: opened,
+          taskRevision: tasks().find((t) => t.id === opened).revision,
+          revision: sub(opened).revision,
+        },
+        'Ответ отозван',
+      ),
+    );
 });
 $('.skip').addEventListener('click', (ev) => {
   ev.preventDefault();
@@ -715,7 +985,7 @@ async function syncDiary() {
   try {
     const next = await cloud.open();
     if (data !== before || busy) return;
-    const changed = next.me?.role !== data.me?.role;
+    const changed = next.me?.revision !== data.me?.revision || next.classId !== data.classId;
     if (changed) $('#sheet').close();
     if ((changed || !$('#sheet').open) && JSON.stringify(data) !== JSON.stringify(next)) accept(next);
     if ($('#sync').textContent === 'Нет связи с сервером') $('#sync').textContent = 'Синхронизировано';
@@ -734,9 +1004,19 @@ $('#sheet').addEventListener('cancel', (ev) => {
   if (busy) ev.preventDefault();
 });
 async function start() {
-  if (online && !cloud.authenticated) return welcome();
+  if (!online) {
+    return gate(
+      'Школьный дневник',
+      '<p class="lead">Для входа и синхронизации нужен интернет.</p><a class="btn" href="https://dodster2033.github.io/school-system-demo/">Открыть дневник</a>',
+    );
+  }
+  if (!cloud.authenticated) return welcome();
   try {
-    await loadDiary();
+    let lastClass;
+    try {
+      lastClass = sessionStorage.getItem('school:class') || undefined;
+    } catch {}
+    await loadDiary(lastClass);
     if (online) {
       setInterval(syncDiary, 25000);
       document.addEventListener('visibilitychange', syncDiary);

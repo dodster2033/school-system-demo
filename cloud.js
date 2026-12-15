@@ -1,7 +1,13 @@
 'use strict';
 // Capture Telegram's launch parameters before the app starts hash navigation.
 const launch = new URLSearchParams(location.hash.slice(1));
-const telegramInit = launch.get('tgWebAppData') || '';
+let telegramInit = launch.get('tgWebAppData') || '';
+try {
+  if (telegramInit) sessionStorage.setItem('school:mini', telegramInit);
+  else if (performance.getEntriesByType('navigation')[0]?.type === 'reload')
+    telegramInit = sessionStorage.getItem('school:mini') || '';
+  else sessionStorage.removeItem('school:mini');
+} catch {}
 const insideTelegram = !!telegramInit || launch.has('tgWebAppVersion');
 function initMiniApp() {
   if (!insideTelegram) return Promise.resolve();
@@ -39,6 +45,7 @@ const online =
   location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 const cloud = (() => {
   const endpoint = 'https://kxintufdzdvzgxojggix.supabase.co/functions/v1/school';
+  let classId = '';
   const store = 'school-system:session';
   let key = '';
   if (online && !insideTelegram)
@@ -55,6 +62,7 @@ const cloud = (() => {
   async function call(action, params = {}, files = []) {
     const body = new FormData();
     body.set('action', action);
+    if (classId) body.set('classId', classId);
     if (insideTelegram) body.set('init', telegramInit);
     else if (key) body.set('key', key);
     for (const [name, value] of Object.entries(params)) body.set(name, value);
@@ -93,7 +101,10 @@ const cloud = (() => {
     get authenticated() {
       return !!key || insideTelegram;
     },
-    open: () => call('read'),
+    open: (group = classId) => call('read', { classId: group }),
+    choose: (group) => {
+      classId = group || '';
+    },
     readFile: (file) => call('file', { file }),
     async login(method, params) {
       remember((await call(method, params)).key);
@@ -109,4 +120,3 @@ const cloud = (() => {
     },
   };
 })();
-const repository = online ? cloud : localRepository;
