@@ -44,6 +44,7 @@ function initMiniApp() {
 const online =
   location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 const cloud = (() => {
+  if (location.protocol === 'file:' && typeof studentDemo === 'function') return studentDemo();
   const endpoint = 'https://kxintufdzdvzgxojggix.supabase.co/functions/v1/school';
   let classId = '';
   const store = 'school-system:session';

@@ -36,6 +36,7 @@ const roles = {
 };
 const admin = () => data?.me?.role === 'admin';
 const teacher = () => admin() || data?.me?.role === 'teacher';
+const isStudent = () => data?.me?.role === 'student' && !!data.tasks;
 const page = () =>
   admin() && location.hash === '#admin'
     ? 'admin'
@@ -249,6 +250,7 @@ function render() {
   if (!data) return;
   if (!data.tasks) return waiting();
   document.body.classList.remove('gate');
+  document.body.classList.toggle('student', isStudent());
   $('#manage').hidden = !admin();
   $('.class-label').textContent = data.classId + ' класс · ' + roles[data.me.role];
   $('.rail-note').textContent = data.me.name;
@@ -260,6 +262,7 @@ function render() {
       )}</select></label><span>${admin() ? 'Все предметы' : e(currentClass().subjects.join(' · '))}</span>${admin() ? '<button class="link" data-action="newClass">Добавить класс</button>' : ''}`
     : '';
   const current = page();
+  if (isStudent()) return student.render(current);
   document.title =
     current === 'admin'
       ? 'Участники · School System'
@@ -406,6 +409,7 @@ const codeForm = (
 ) => `<p class="prose">Отправь команду <b>/${pair ? 'connect' : 'login'}</b> боту ${bot}. Код действует пять минут. Вводи только код из своего чата с ботом.</p>
   <form id="${pair ? 'pair' : 'login'}-form"><label>Код из Telegram<input name="code" required autocomplete="one-time-code" autocapitalize="characters" maxlength="12" minlength="12" spellcheck="false"></label><button class="btn">${pair ? 'Связать аккаунты' : 'Войти'}</button></form>`;
 function gate(title, body) {
+  document.body.classList.remove('student');
   document.body.classList.add('gate');
   document.title = title + ' · School System';
   $('nav').innerHTML = '';
@@ -542,7 +546,7 @@ let preview = null;
 function settingsForm() {
   const me = data?.me;
   preview = appearance.value;
-  show(`<h2 id="modal-title">Настройки</h2>${me ? `<p class="detail-meta">${e(me.name)} · ${roles[me.role]}</p>` : ''}
+  show(`<h2 id="modal-title">Настройки</h2>${me ? `<p class="detail-meta">${e(me.name)} · ${roles[me.role]}${isStudent() ? ' · ' + classLabel() : ''}</p>` : ''}
     <form id="settings-form">
       <fieldset><legend>Тема</legend><div class="modes">${Object.entries(appearance.modes)
         .map(
@@ -604,6 +608,8 @@ document.addEventListener('input', (ev) => {
   searchRows();
 });
 function accept(next) {
+  if (data?.me?.id !== next.me?.id || data?.classId !== next.classId || data?.me?.role !== next.me?.role)
+    student.reset();
   if (data?.classId !== next.classId || data?.me?.revision !== next.me?.revision) {
     subjectFilter = journalSubject = studentId = taskSearch = '';
     filter = 'Все';
@@ -618,7 +624,7 @@ function accept(next) {
   } catch {}
   if (data.me) appearance.apply(data.me, true);
   $('#pair').hidden = data.me?.source !== 'google' || data.me?.linked;
-  $('#sync').textContent = insideTelegram ? 'Telegram · уведомления через /notify' : 'Синхронизировано';
+  $('#sync').textContent = !online ? 'Демо на этом устройстве' : insideTelegram ? 'Telegram · уведомления через /notify' : 'Синхронизировано';
   render();
 }
 async function loadDiary(group) {
@@ -779,7 +785,7 @@ async function handleSubmit(form) {
     return commit(
       'send',
       { taskId, taskRevision: tasks().find((t) => t.id === taskId).revision, revision, text, clearFiles },
-      'Работа отправлена на проверку',
+      online ? 'Работа отправлена на проверку' : 'Пробный ответ сохранён на устройстве',
       files,
     );
   }
@@ -832,7 +838,8 @@ document.addEventListener('click', (ev) => {
   if (!b || busy) return;
   const { filter: nextFilter, day, task, action, file, person } = b.dataset;
   if (b.matches('.x')) return $('#sheet').close();
-  if (b.id === 'settings') return settingsForm();
+  if (b.id === 'settings' || b.id === 'profile') return settingsForm();
+  if (isStudent() && student.click(b)) return;
   if (action === 'retry') return location.reload();
   if (action === 'reset') {
     const form = $('#settings-form');
@@ -973,6 +980,7 @@ $('.skip').addEventListener('click', (ev) => {
 });
 window.addEventListener('hashchange', () => {
   if (data) {
+    if (isStudent()) student.leavePage();
     $('#sheet').close();
     render();
     window.scrollTo(0, 0);
@@ -1004,6 +1012,8 @@ $('#sheet').addEventListener('cancel', (ev) => {
   if (busy) ev.preventDefault();
 });
 async function start() {
+  if (!online && location.protocol === 'file:' && typeof studentDemo === 'function')
+    return guarded(() => loadDiary());
   if (!online) {
     return gate(
       'Школьный дневник',
