@@ -511,3 +511,12 @@ main:has(.s-board) .s-heading{margin-bottom:clamp(16px,2.9dvh,28px)}
   .s-board.editing .s-widget{padding:4px 6px}
   .s-editbar{margin-bottom:6px}
 }
+/* The pencil remains a single action. Its label also works on touch screens. */
+.s-user-actions .s-pencil{display:flex;align-items:center;justify-content:center;gap:7px;width:auto;padding:0 15px;border-radius:24px;color:var(--blue);font-weight:550;font-size:15px}
+.s-user-actions .s-pencil svg{width:18px;height:18px}
+.student:has(#demo-profile) main:has(.s-board){padding-top:clamp(9px,2.2dvh,24px)}
+@media(max-width:540px){
+  .s-user-actions .s-pencil{flex-direction:column;gap:1px;border:none;box-shadow:none;background:none;font-size:11px;padding:0 3px}
+  .s-user-actions .s-pencil svg{width:20px;height:20px}
+  .student:has(#demo-profile) .workspace:has(.s-board) footer{display:none}
+}

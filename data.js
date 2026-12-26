@@ -3,9 +3,11 @@ const dateKey = (offset = 0) => {
   const d = new Date();
   d.setHours(12, 0, 0, 0);
   d.setDate(d.getDate() + offset);
-  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join(
-    '-',
-  );
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0'),
+  ].join('-');
 };
 const subjects = {
   Геометрия: '#243ea6',
@@ -20,9 +22,11 @@ const subjects = {
 
 const statusOf = (task, submission) =>
   submission?.review
-    ? submission.review.grade
-      ? 'Проверено'
-      : 'На доработке'
+    ? submission.review.grade === 2
+      ? 'На доработке'
+      : submission.review.grade
+        ? 'Проверено'
+        : 'На доработке'
     : submission
       ? 'На проверке'
       : task.due < dateKey()

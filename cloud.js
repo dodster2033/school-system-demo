@@ -41,9 +41,11 @@ function initMiniApp() {
     setTimeout(finish, 2600);
   });
 }
-const online =
-  location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+const demoMode = new URLSearchParams(location.search).get('demo') === '1';
+const online = !demoMode &&
+  (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
 const cloud = (() => {
+  if (demoMode) return demoClassroom();
   if (location.protocol === 'file:' && typeof studentDemo === 'function') return studentDemo();
   const endpoint = 'https://kxintufdzdvzgxojggix.supabase.co/functions/v1/school';
   let classId = '';

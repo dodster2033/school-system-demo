@@ -51,7 +51,7 @@ const tasks = () => data.tasks;
 const currentClass = () => data.classes.find((c) => c.name === data.classId);
 const canTeach = (subject) => teacher() && currentClass().subjects.includes(subject);
 const classLabel = () => e(data.classId) + ' класс';
-const revise = (s) => s?.review && !s.review.grade;
+const revise = (s) => s?.review && (!s.review.grade || s.review.grade === 2);
 const needsWork = (s) => !s || revise(s);
 const canEdit = (t) => admin() || t.authorId === data.me.id;
 const options = (items, selected) =>
@@ -95,7 +95,8 @@ const dayLoad = (day) =>
 function weekStrip() {
   const m = selectedDate(0),
     sun = selectedDate(6);
-  const title = (m.slice(0, 7) === sun.slice(0, 7) ? Number(m.slice(-2)) : dateLabel(m)) + ' — ' + dateLabel(sun);
+  const title =
+    (m.slice(0, 7) === sun.slice(0, 7) ? Number(m.slice(-2)) : dateLabel(m)) + ' — ' + dateLabel(sun);
   return `<div class="week-title"><b>${title}</b><div><button data-week="-1" aria-label="Предыдущая неделя">‹</button><button data-week="1" aria-label="Следующая неделя">›</button></div></div>
     <div class="days">${week
       .map((name, i) => {
@@ -104,7 +105,7 @@ function weekStrip() {
         return `<button class="daybutton" data-day="${i}" aria-pressed="${i === selectedDay}" aria-label="${dateLabel(date)}, ДЗ ${minutes} мин" ${date === dateKey() ? 'aria-current="date"' : ''}><span>${name}</span><b>${Number(date.slice(-2))}</b><i class="${!minutes ? 'zero' : minutes > 60 ? 'heavy' : ''}" style="width:${minutes ? Math.min(31, 6 + minutes / 3) : 6}px"></i></button>`;
       })
       .join('')}</div>
-    <div class="load-label">ДЗ к этой дате <b>${dayLoad(selectedDay) ? '≈ ' + dayLoad(selectedDay) + ' мин' : 'нет заданий'}</b></div>`;
+    <div class="load-label">Задания на ${dateLabel(selectedDate(selectedDay))} <b>${dayLoad(selectedDay) ? '≈ ' + dayLoad(selectedDay) + ' мин' : 'нет заданий'}</b></div>`;
 }
 const classLessons = (day) =>
   data.lessons.filter((l) => l.day === day).sort((a, b) => a.time.localeCompare(b.time));
@@ -179,7 +180,7 @@ function scheduleView() {
   const due = tasks().filter((t) => t.due === selectedDate(selectedDay) && (teacher() || needsWork(sub(t.id))));
   return `<div class="titlebar"><h1>Расписание</h1>${teacher() ? '<button class="btn" data-action="lesson">Добавить урок</button>' : ''}</div><p class="lead">${classLabel()} · уроки повторяются каждую неделю</p>
   <div class="columns"><section class="schedule-panel">${weekStrip()}<h3>Уроки · ${prettyDate(selectedDate(selectedDay))}</h3>${lessonList(selectedDay)}</section>
-  <section class="homework"><h2>К ${dateLabel(selectedDate(selectedDay))}</h2><p class="lead">Полоски под датами показывают примерное время ${teacher() ? 'на все задания' : 'на несданные задания'}. Оранжевая — больше часа.</p>${due.map((t) => row(t)).join('') || empty('Все задания на эту дату закрыты или ещё не выданы.')}</section></div>`;
+  <section class="homework"><h2>Задания на ${dateLabel(selectedDate(selectedDay))}</h2>${due.map((t) => row(t)).join('') || empty('Заданий на этот день нет.')}</section></div>`;
 }
 
 function tasksView() {
@@ -385,11 +386,15 @@ function taskDetail(id, editing = false, selected = '') {
     <small class="detail-meta">Сдано ${dateLabel(s.at, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</small><p class="prose">${e(s.text)}</p>${fileButtons(s.files)}`;
   if (r)
     content += `<div class="feedback"><strong>${r.grade ? 'Оценка · ' + r.grade : 'На доработке'}</strong><p class="prose">${e(r.comment)}</p><small>${e(r.name)} · ${dateLabel(r.at)}</small></div>`;
-  if (!teacher() && !r?.grade && (!s || editing)) {
+  if (!teacher() && r?.grade === 2)
+    content += '<p class="hint">Точка · Исправь ответ и сдай работу повторно.</p>';
+  if (!teacher() && needsWork(s) && !s && t.due < dateKey())
+    content += '<p class="hint">Срок прошёл. Работу ещё можно сдать.</p>';
+  if (!teacher() && (!r?.grade || revise(s)) && (!s || editing)) {
     content += `<form id="send-form"><label>Твой ответ<textarea name="text" maxlength="8000" placeholder="Напиши решение или приложи файл">${e(s?.text)}</textarea></label>
     ${attachmentFields(s?.files)}<div class="actions"><button class="btn">${r ? 'Сдать повторно' : editing ? 'Сохранить ответ' : 'Сдать работу'}</button>
     ${editing ? '<button type="button" class="link" data-action="cancel-edit">Отмена</button>' : ''}</div></form>`;
-  } else if (!teacher() && s && !r?.grade)
+  } else if (!teacher() && s && (!r?.grade || revise(s)))
     content += `<div class="actions"><button class="btn secondary" data-action="edit">${r ? 'Доработать ответ' : 'Изменить ответ'}</button>${!r ? '<button class="link danger" data-action="withdraw">Отозвать работу</button>' : ''}</div>`;
   if (teacher() && s && s.studentId !== data.me.id) {
     if (r && !editing) content += '<button class="link" data-action="edit">Изменить проверку</button>';
@@ -417,7 +422,8 @@ function gate(title, body) {
   $('#classbar').hidden = true;
   $('#classbar').replaceChildren();
   $('#main').innerHTML =
-    `<section class="signin"><img width="58" height="58" alt="" src="icon.svg"><div class="brand">School System<span>.</span></div><h1>${title}</h1>${body}<p class="danger" id="gate-error" role="alert"></p></section>`;
+    `<section class="signin"><img width="58" height="58" alt="" src="icon.svg"><div class="brand">School System<span>.</span></div><h1>${title}</h1>${body}<p class="danger" id="gate-error" role="alert"></p>
+    ${demoMode ? '' : '<button type="button" class="demo-entry" data-action="demo">Посмотреть демо-класс <span aria-hidden="true">↗</span></button>'}</section>`;
 }
 async function welcome() {
   gate(
@@ -425,7 +431,7 @@ async function welcome() {
     `<p class="lead">Расписание, задания и оценки</p>
     <div id="google">Загружаем вход через Google…</div>
     <button class="btn secondary" data-action="login">Войти через Telegram</button>
-    <p class="hint">После первого входа администратор назначит тебе роль.</p>
+    <p class="hint">При первом входе выбери роль. Администратор подтвердит доступ.</p>
     <button class="link" data-action="privacy">Какие данные сохраняются</button>`,
   );
   const target = $('#google');
@@ -474,42 +480,68 @@ async function welcome() {
     fallback();
   }
 }
+let changingRequest = false;
 function waiting() {
-  if (data.unlinked)
+  const choice = data.me?.requestedRole;
+  const logout = insideTelegram ? '' : '<button class="link" data-action="logout">Выйти</button>';
+  if (data.unlinked || (data.me.role === 'pending' && (!choice || changingRequest)))
     return gate(
-      'Первый вход',
-      `<p class="lead">Если ты входишь через Google, открой настройки на сайте и свяжи аккаунты командой /connect.</p>
-    <button class="btn" data-action="site">Открыть сайт</button><button class="btn secondary" data-action="refresh">Проверить привязку</button>
-    <p class="hint">Или создай отдельный профиль Telegram в дневнике.</p><button class="link" data-action="join">Запросить роль через Telegram</button>`,
+      'Выбери роль',
+      `
+      <p class="lead">Администратор проверит заявку и откроет доступ.</p>
+      <div class="role-options">${['student', 'teacher']
+        .map(
+          (role, i) => `
+        <button class="role-choice" data-request="${role}">
+          <svg viewBox="0 0 24 24" aria-hidden="true">${i ? '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21l2-4m6 4-2-4M7 9h10M7 12h5"/>' : '<path d="M2 9l10-5 10 5-10 5zM6 11v5q6 5 12 0v-5M22 9v7"/>'}</svg>
+          ${roles[role]}<span aria-hidden="true">›</span>
+        </button>`,
+        )
+        .join('')}</div>
+      ${data.unlinked ? '<details class="already"><summary>Уже входишь через Google?</summary><p class="hint">Свяжи аккаунты в настройках сайта командой /connect, чтобы сохранить свой дневник.</p><button class="link" data-action="site">Открыть сайт</button> <button class="link" data-action="refresh">Проверить</button></details>' : logout}
+      ${choice ? '<button class="link" data-action="changeRequest">Отмена</button>' : ''}`,
     );
   const blocked = data.me.role === 'blocked';
   gate(
     blocked ? 'Доступ закрыт' : 'Заявка отправлена',
-    `<p class="lead">${e(data.me.name)} · код профиля ${e(data.me.id.slice(0, 8))}</p><p>${blocked ? 'Обратись к администратору класса.' : 'Сообщи администратору свой класс и код профиля. После назначения роли дневник откроется автоматически.'}</p>
-    <button class="btn" data-action="refresh">Проверить доступ</button>${!insideTelegram ? '<button class="link" data-action="logout">Выйти</button>' : ''}`,
+    `${
+      blocked
+        ? '<p class="lead">Обратись к администратору школы.</p>'
+        : `<p class="request-status"><strong>${e(roles[choice])}</strong> · Ожидает подтверждения</p>
+      <p>Когда администратор подтвердит заявку, дневник откроется автоматически.</p>`
+    }
+    <p class="hint">${e(data.me.name)} · код профиля ${e(data.me.id.slice(0, 8))}</p>
+    <button class="btn" data-action="refresh">Проверить доступ</button>${blocked ? '' : '<button class="link" data-action="changeRequest">Изменить роль в заявке</button>'}${logout}`,
   );
 }
+function identity(p) {
+  return [p.name, p.telegramName !== p.name && p.telegramName, p.email, 'Код ' + p.id.slice(0, 8)]
+    .filter(Boolean)
+    .map(e)
+    .join(' · ');
+}
 function adminView() {
-  const pending = data.members.filter((p) => p.role === 'pending').length;
+  const pending = data.members.filter((p) => p.role === 'pending' && p.requestedRole).length;
   return `<div class="titlebar"><h1>Участники</h1><button class="btn secondary" data-action="refresh">Обновить</button></div>
- <p class="lead">Всего ${data.members.length} · Ждут назначения ${pending}</p>
+ <p class="lead">Всего ${data.members.length} · Заявок на рассмотрении ${pending}</p>
  <section class="setup"><div class="sectionhead"><h2>${classLabel()}</h2><button class="link" data-action="editClass">Изменить предметы</button></div>
  <p>${e(currentClass().subjects.join(' · '))}</p><p class="hint">Учеников в классе · ${data.students.length}</p></section>
  <h2>Все классы</h2><p class="hint">Отправь участникам <a href="https://dodster2033.github.io/school-system-demo/">ссылку на дневник</a> или адрес бота ${bot}. После входа сверь почту или код профиля и назначь доступ.</p>
- <div class="tools"><input type="search" aria-label="Поиск участников" placeholder="Имя, почта, код или класс" id="member-search" value="${e(memberSearch)}"></div>
+ <div class="tools"><input type="search" aria-label="Поиск участников" placeholder="Имя, @username, почта, код или класс" id="member-search" value="${e(memberSearch)}"></div>
  <div class="members">${data.members
    .map(
      (p) => `<div class="member"><div><strong>${e(p.name)}${p.id === data.me.id ? ' · Вы' : ''}</strong>
- <small>${e(p.email || 'Telegram')}${p.email && p.linked ? ' · Telegram' : ''} · ${e(p.id.slice(0, 8))}</small>
+ <small>${[p.telegramName !== p.name && p.telegramName, p.email, p.id.slice(0, 8)].filter(Boolean).map(e).join(' · ')}</small>
+ ${p.role === 'pending' ? `<small class="role-request">${p.requestedRole ? 'Заявка · ' + e(roles[p.requestedRole]) : 'Роль ещё не выбрана'}</small>` : ''}
  ${p.access.map((a) => `<small>${e(a.name)} ${e(a.subjects.join(', '))}</small>`).join('')}</div>
- ${p.owner || p.id === data.me.id ? '<span>Администратор</span>' : `<button class="btn secondary" data-person="${e(p.id)}">${roles[p.role]} ›</button>`}</div>`,
+ ${p.owner || p.id === data.me.id ? '<span>Администратор</span>' : `<button class="btn secondary" data-person="${e(p.id)}">${p.requestedRole ? 'Рассмотреть' : roles[p.role]} ›</button>`}</div>`,
    )
    .join('')}</div>
  <p id="no-members" class="empty" hidden>Никого не нашли.</p>`;
 }
 function classForm(existing) {
   show(`<h2 id="modal-title">${existing ? 'Предметы · ' + e(data.classId) : 'Новый класс'}</h2><form id="class-form" data-edit="${existing}">
- ${existing ? '' : '<label>Название класса<input required name="name" maxlength="24" placeholder="Например, 8Б"></label>'}
+ ${existing ? '' : '<label>Класс<select required name="name"><option value="">Выбери класс</option>' + options(Array.from({ length: 11 }, (_, i) => String(i + 1)).filter((n) => !data.classes.some((c) => c.name === n))) + '</select></label>'}
  <label>Предметы, по одному на строке<textarea name="subjects" required rows="9">${e(currentClass().subjects.join('\n'))}</textarea></label>
  <p class="hint">Используй буквы, цифры, пробелы, точку, скобки и дефис. Нельзя убрать предмет, если по нему есть записи или назначен учитель.</p>
  <button class="btn">${existing ? 'Сохранить предметы' : 'Создать класс'}</button></form>`);
@@ -521,14 +553,15 @@ function renderAccess() {
   $('#student-access select').required = role === 'student';
 }
 function roleForm(p) {
-  show(`<h2 id="modal-title">Роль участника</h2><p class="prose">${e(p.name)} · ${e(p.email || 'Telegram')} · ${e(p.id.slice(0, 8))}</p>
+  const requested = p.role === 'pending' && p.requestedRole;
+  show(`<h2 id="modal-title">${requested ? 'Заявка · ' + e(roles[requested]) : 'Роль участника'}</h2><p class="prose">${identity(p)}</p>
  <form id="role-form" data-id="${p.id}" data-previous="${p.role}">
  <label>Доступ к дневнику<select name="role">${Object.entries(roles)
-   .map(([k, v]) => `<option value="${k}" ${k === p.role ? 'selected' : ''}>${v}</option>`)
+   .map(([k, v]) => `<option value="${k}" ${k === (requested || p.role) ? 'selected' : ''}>${v}</option>`)
    .join('')}</select></label>
- <label id="student-access">Класс ученика<select name="className">${options(
+ <label id="student-access">Класс ученика<select name="className"><option value="">Выбери класс</option>${options(
    data.classes.map((c) => c.name),
-   p.access[0]?.name || data.classId,
+   p.role === 'student' ? p.access[0]?.name : '',
  )}</select></label>
  <div id="teacher-access"><p class="hint">Отметь предметы отдельно для каждого класса. Учитель видит все уроки своих классов и только работы по отмеченным предметам.</p>
  ${data.classes
@@ -539,14 +572,52 @@ function roleForm(p) {
    })
    .join('')}</div>
  <p class="hint">Администратор управляет всеми классами и правами. При закрытии доступа работы и оценки сохраняются.</p>
- <button class="btn">Сохранить роль</button></form>`);
+ <button class="btn">${requested ? 'Подтвердить решение' : 'Сохранить роль'}</button></form>`);
   renderAccess();
 }
 let preview = null;
+const noticeLabels = {
+  tasks: 'Новые и изменённые задания',
+  lessons: 'Изменения расписания',
+  grades: 'Оценки и комментарии',
+  deadlines: 'Напоминание о сдаче в 17:00',
+  debts: 'Точки и пропущенные работы',
+};
+function noticeForm() {
+  cancelPreview();
+  const p = data.me.notices;
+  const toggle = (name, label) => `<label class="notice-row"><span>${label}</span>
+    <input type="checkbox" role="switch" name="${name}" ${p[name] ? 'checked' : ''}></label>`;
+  const linked = data.me.linked || demoMode;
+  show(`<h2 id="modal-title">Уведомления</h2>
+    <p class="hint">${
+      demoMode
+        ? 'В демо сообщения не отправляются.'
+        : !linked
+          ? 'Свяжи профиль с Telegram в настройках, чтобы получать сообщения.'
+          : !insideTelegram && !p.enabled
+            ? 'Для первого подключения отправь /notify боту ' + bot + '.'
+            : 'Сообщения от бота в Telegram'
+    }</p>
+    <form id="notices-form">
+      <fieldset ${linked ? '' : 'disabled'}>${toggle('enabled', 'Получать в Telegram')}</fieldset>
+      <fieldset><legend>События</legend>${Object.entries(noticeLabels)
+        .map(([k, v]) => toggle(k, v))
+        .join('')}</fieldset>
+      <fieldset>${toggle('quiet', 'Не беспокоить')}
+        <div id="quiet-time" ${p.quiet ? '' : 'hidden'}>
+          <div class="quiet-clock">${['from', 'to'].map((k, i) => `<label>${i ? 'До' : 'С'}<input type="time" required name="${k}" value="${e(p[k])}"></label>`).join('')}</div>
+          <p class="hint">Указано московское время. После паузы бот пришлёт сводку изменений.</p>
+        </div>
+      </fieldset>
+      <div class="actions"><button class="btn">Сохранить</button><button type="button" class="link" data-action="backSettings">Назад</button></div>
+    </form>`);
+}
 function settingsForm() {
   const me = data?.me;
   preview = appearance.value;
   show(`<h2 id="modal-title">Настройки</h2>${me ? `<p class="detail-meta">${e(me.name)} · ${roles[me.role]}${isStudent() ? ' · ' + classLabel() : ''}</p>` : ''}
+    ${isStudent() && me.notices ? `<button class="settings-item" data-action="notices">Уведомления <small>${me.notices.enabled ? 'Вкл.' : 'Выкл.'} ›</small></button>` : ''}
     <form id="settings-form">
       <fieldset><legend>Тема</legend><div class="modes">${Object.entries(appearance.modes)
         .map(
@@ -568,7 +639,9 @@ function settingsForm() {
     ${me.source === 'google' && me.role !== 'blocked' ? `<button class="link" data-action="${me.linked ? 'unpair' : 'pair'}">${me.linked ? 'Отвязать Telegram' : 'Связать с Telegram'}</button>` : ''}
     ${!insideTelegram ? '<button class="link danger" data-action="logout">Выйти</button>' : ''}</div>`
         : ''
-    }`);
+    }
+    ${online ? '<button class="settings-item" data-action="demo">Открыть демо-класс <small>8 учеников · 8 учителей ›</small></button>' : ''}
+    ${demoMode ? '<button class="settings-item" data-action="leaveDemo">Выйти из демо-класса <small>›</small></button>' : ''}`);
 }
 function cancelPreview() {
   if (preview) {
@@ -579,6 +652,17 @@ function cancelPreview() {
 $('#sheet').addEventListener('close', cancelPreview);
 document.addEventListener('change', (ev) => {
   const b = ev.target;
+  if (b.form?.id === 'notices-form' && b.name === 'quiet') $('#quiet-time').hidden = !b.checked;
+  if (b.id === 'demo-profile' && demoMode) {
+    if (busy) {
+      b.value = data.me.id;
+      return;
+    }
+    cloud.switchProfile(b.value);
+    weekShift = 0;
+    selectedDay = todayIndex();
+    return guarded(() => loadDiary());
+  }
   if (b.id === 'class-switch') {
     const next = b.value;
     b.value = data.classId;
@@ -617,14 +701,37 @@ function accept(next) {
     if ($('#sheet').open) $('#sheet').close();
   }
   data = next;
+  if (demoMode) {
+    const bar = $('#demo-bar');
+    bar.hidden = false;
+    bar.innerHTML = `<strong>Демо</strong><select id="demo-profile" aria-label="Профиль демо-класса">
+      ${['student', 'teacher']
+        .map(
+          (role) => `<optgroup label="${role === 'student' ? 'Ученики' : 'Учителя'}">
+      ${cloud.people
+        .filter((p) => p.role === role)
+        .map(
+          (p) =>
+            `<option value="${p.id}" ${data.me.id === p.id ? 'selected' : ''}>${e(p.name)} · ${e(p.subject || 'Ученик')}</option>`,
+        )
+        .join('')}</optgroup>`,
+        )
+        .join('')}</select>
+      <button class="link" data-action="leaveDemo" aria-label="Выйти из демо-класса">Выйти</button>`;
+  }
   cloud.choose(data.classId);
-  try {
-    if (data.classId) sessionStorage.setItem('school:class', data.classId);
-    else sessionStorage.removeItem('school:class');
-  } catch {}
-  if (data.me) appearance.apply(data.me, true);
+  if (!demoMode)
+    try {
+      if (data.classId) sessionStorage.setItem('school:class', data.classId);
+      else sessionStorage.removeItem('school:class');
+    } catch {}
+  if (data.me) appearance.apply(data.me, !demoMode);
   $('#pair').hidden = data.me?.source !== 'google' || data.me?.linked;
-  $('#sync').textContent = !online ? 'Демо на этом устройстве' : insideTelegram ? 'Telegram · уведомления через /notify' : 'Синхронизировано';
+  $('#sync').textContent = demoMode
+    ? 'Демо · изменения до перезагрузки'
+    : !online
+      ? 'Демо на этом устройстве'
+      : 'Синхронизировано';
   render();
 }
 async function loadDiary(group) {
@@ -672,14 +779,25 @@ async function handleSubmit(form) {
     notify('Telegram подключён');
     return;
   }
+  if (form.id === 'notices-form') {
+    const settings = Object.fromEntries(
+      ['enabled', 'quiet', ...Object.keys(noticeLabels)].map((k) => [k, fd.has(k)]),
+    );
+    if (settings.quiet && get('from') === get('to')) throw Error('Выбери разное время начала и окончания.');
+    return commit(
+      'notices',
+      { ...settings, from: get('from'), to: get('to') },
+      'Настройки уведомлений сохранены',
+    );
+  }
   if (form.id === 'settings-form') {
     const p = { theme: get('theme'), accent: get('accent') };
-    if (online && data?.me) {
+    if ((online || demoMode) && data?.me) {
       await cloud.call('settings', { payload: JSON.stringify(p) });
       Object.assign(data.me, p);
     }
     preview = null;
-    appearance.apply(p, true);
+    appearance.apply(p, !demoMode);
     $('#sheet').close();
     notify('Оформление сохранено');
     return;
@@ -717,7 +835,11 @@ async function handleSubmit(form) {
               .filter((c) => c.subjects.length)
           : [];
     if (role === 'teacher' && !access.length) throw Error('Выбери хотя бы один предмет в классе.');
-    return commit('role', { id: p.id, previous: p.role, revision: p.revision, role, access }, 'Доступ обновлён');
+    return commit(
+      'role',
+      { id: p.id, previous: p.role, revision: p.revision, role, access },
+      'Доступ обновлён',
+    );
   }
   if (form.id === 'mark-form' && teacher()) {
     const g = data.marks.find((m) => m.id === form.dataset.id);
@@ -777,15 +899,20 @@ async function handleSubmit(form) {
   const taskId = opened,
     s = sub(taskId),
     revision = s?.revision;
-  if (form.id === 'send-form' && !teacher() && !s?.review?.grade) {
+  if (form.id === 'send-form' && !teacher() && (!s?.review?.grade || revise(s))) {
     const files = validateFiles(form),
       text = get('text'),
       clearFiles = fd.has('clearFiles');
-    if (!text && !files.length && (!s?.files.length || clearFiles)) throw Error('Напиши ответ или прикрепи файл.');
+    if (!text && !files.length && (!s?.files.length || clearFiles))
+      throw Error('Напиши ответ или прикрепи файл.');
     return commit(
       'send',
       { taskId, taskRevision: tasks().find((t) => t.id === taskId).revision, revision, text, clearFiles },
-      online ? 'Работа отправлена на проверку' : 'Пробный ответ сохранён на устройстве',
+      demoMode
+        ? 'Ответ передан учителю демо-класса'
+        : online
+          ? 'Работа отправлена на проверку'
+          : 'Пробный ответ сохранён на устройстве',
       files,
     );
   }
@@ -838,6 +965,26 @@ document.addEventListener('click', (ev) => {
   if (!b || busy) return;
   const { filter: nextFilter, day, task, action, file, person } = b.dataset;
   if (b.matches('.x')) return $('#sheet').close();
+  if (action === 'demo' || action === 'leaveDemo') {
+    // A reload preserves Telegram launch data in this tab, without putting it into a URL.
+    const url = new URL(location.href);
+    if (action === 'demo') url.searchParams.set('demo', '1');
+    else url.searchParams.delete('demo');
+    url.hash = '';
+    history.replaceState(null, '', url);
+    return location.reload();
+  }
+  if (action === 'notices' && isStudent()) return noticeForm();
+  if (action === 'backSettings') return settingsForm();
+  if (action === 'changeRequest') {
+    changingRequest = !changingRequest;
+    return waiting();
+  }
+  if (b.dataset.request)
+    return guarded(async () => {
+      changingRequest = false;
+      await commit('requestRole', { role: b.dataset.request }, 'Заявка отправлена');
+    });
   if (b.id === 'settings' || b.id === 'profile') return settingsForm();
   if (isStudent() && student.click(b)) return;
   if (action === 'retry') return location.reload();
@@ -863,11 +1010,6 @@ document.addEventListener('click', (ev) => {
     return guarded(async () => {
       await loadDiary();
       notify('Данные обновлены');
-    });
-  if (action === 'join')
-    return guarded(async () => {
-      await cloud.call('join');
-      await loadDiary();
     });
   if (action === 'newClass' && admin()) return classForm(false);
   if (action === 'editClass' && admin()) return classForm(true);
@@ -953,7 +1095,11 @@ document.addEventListener('click', (ev) => {
   }
   if (action === 'delete' && teacher() && confirm('Удалить задание вместе с ответами и оценками?'))
     return guarded(() =>
-      commit(action, { id: opened, revision: tasks().find((t) => t.id === opened).revision }, 'Задание удалено'),
+      commit(
+        action,
+        { id: opened, revision: tasks().find((t) => t.id === opened).revision },
+        'Задание удалено',
+      ),
     );
   if (
     action === 'withdraw' &&
@@ -1012,6 +1158,7 @@ $('#sheet').addEventListener('cancel', (ev) => {
   if (busy) ev.preventDefault();
 });
 async function start() {
+  if (demoMode) return guarded(() => loadDiary());
   if (!online && location.protocol === 'file:' && typeof studentDemo === 'function')
     return guarded(() => loadDiary());
   if (!online) {

@@ -415,11 +415,12 @@ const student = (() => {
     for (const { target, contentRect } of entries) fitWidget(target, contentRect.height);
   });
   function home() {
+    if (demoMode && !homeDate && !classLessons(todayIndex()).length) homeDate = nextDay(dateKey()) || dateKey();
     layout ??= savedLayout();
     const list = draft || layout;
     const editing = !!draft;
     const full = list.length === widgetLimit;
-    const edit = `<button class="s-pencil" data-s="edit" aria-label="Изменить дашборд" title="Изменить дашборд">${icon('edit')}</button>`;
+    const edit = `<button class="s-pencil" data-s="edit" aria-label="Изменить дашборд" title="Изменить дашборд">${icon('edit')}<span>Виджеты</span></button>`;
     const controls = `<div class="s-actions"><button class="s-button" data-s="cancel" aria-label="Отмена">${icon('cancel')}<span>Отмена</span></button>
         <button class="btn" data-s="save" aria-label="Готово" ${list.length ? '' : 'disabled'}>${icon('save')}<span>Готово</span></button></div>`;
     return `${heading('Мой день', editing ? controls : edit, longDate(dateKey()))}
@@ -562,7 +563,7 @@ const student = (() => {
       else if (b.dataset.view) view = b.dataset.view;
       else if (b.dataset.work) work = b.dataset.work;
       else if (s === 'today') chosen = '';
-      else if (s === 'home-today') homeDate = '';
+      else if (s === 'home-today') homeDate = dateKey();
       else if (s === 'clear') {
         subject = search = '';
         work = 'all';
