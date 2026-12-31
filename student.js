@@ -84,9 +84,9 @@ const student = (() => {
       due.get(t.due).push(t);
       const submission = mine.get(t.id);
       if (needsWork(submission)) unfinished.push(t);
-      if (submission?.review?.grade) {
-        const { grade, at } = submission.review;
-        const date = new Date(at.length === 10 ? at + 'T12:00' : at);
+      if (lastScore(submission) != null) {
+        const grade = lastScore(submission), at = submission.scoredAt || submission.review.at;
+        const date = at.length === 10 ? new Date(at + 'T12:00') : schoolNow(new Date(at));
         grades.push({ subject: t.subject, grade, at, title: t.title, task: t.id, day: localDay(date) });
       }
     }
@@ -126,7 +126,7 @@ const student = (() => {
   function noLessons(date) {
     const d = nextDay(date);
     return `<div class="s-blank">${d ? `<p>В этот день уроков нет</p><button class="s-link" data-date="${d}">Ближайшие уроки · ${shortDate(d)}${next}</button>`
-      : '<p>Расписание класса пока не заполнено</p>'}</div>`;
+      : '<p>Личное расписание пока не заполнено</p><button class="s-link" data-action="personal">Добавить неделю</button>'}</div>`;
   }
   function days(date, mini = false) {
     return `<div class="s-dates" role="group" aria-label="Дни недели">${weekOf(date).map((d, i) => {
@@ -136,7 +136,7 @@ const student = (() => {
         <span>${week[i]}</span><b>${Number(d.slice(-2))}</b>${mini ? '' : `<i class="${open.length ? 's-has-work' : ''}"></i>`}</button>`;
     }).join('')}</div>`;
   }
-  const room = (l) => `<span class="s-room">${icon('pin')}<span>${/^\d/.test(l.room) ? 'Каб. ' : ''}${e(l.room)}</span></span>`;
+  const room = (l) => !l.room ? '' : `<span class="s-room">${icon('pin')}<span>${/^\d/.test(l.room) ? 'Каб. ' : ''}${e(l.room)}</span></span>`;
   const lessonData = (l) => `data-period="${e(l.id)}" data-when="${l.date}"`;
   function lessonRows(date, preview) {
     const mini = !!preview;
@@ -211,6 +211,8 @@ const student = (() => {
     const load = remaining(d);
     const summary = items.length ? countLessons(items.length) + ' · до ' + clock(items.at(-1).end) : '';
     return `${heading('Расписание')}
+      <div class="week-tools"><span>${data.lessons.length ? 'Личная неделя · мск' : 'Добавь своё расписание'}</span>
+      <button class="link" data-action="personal">Импорт и правка</button></div>
       <div class="s-calendar">
         <div class="s-calendarbar">
           <button class="s-pick" data-s="pick" aria-label="Перейти к дате, ${title}">${title}${icon('down')}</button>
@@ -250,7 +252,7 @@ const student = (() => {
     const subtitle = context === 'sent' ? 'Сдано ' + shortDate(s.at) : open ? duration(t.minutes) : '';
     return `<button class="s-row" data-task="${e(t.id)}">${subjectIcon(t.subject)}
       <span class="s-text"><b>${e(t.title)}</b><small>${e(t.subject)}${subtitle ? ' · ' + subtitle : ''}</small></span>
-      ${s?.review?.grade ? gradeNumber(s.review.grade) : `<span class="s-end ${late || revise(s) ? 's-late' : ''}">${meta}${detail && context !== 'sent' ? `<small>${detail}</small>` : ''}</span>`}
+      ${s?.review?.grade != null ? gradeNumber(s.review.grade) : `<span class="s-end ${late || revise(s) ? 's-late' : ''}">${meta}${detail && context !== 'sent' ? `<small>${detail}</small>` : ''}</span>`}
       ${next}</button>`;
   }
   function taskList() {
@@ -284,7 +286,7 @@ const student = (() => {
     }).join('');
   }
   function tasksView() {
-    return `${heading('Задания')}
+    return `${heading('Задания')}${dotsPanel(data.me.id)}
       <div class="s-tools">
         ${segments('work', { todo: 'К сдаче', sent: 'Сданы', all: 'Все' }, work, 'Статус заданий')}
         <label class="s-search">${icon('search')}<input type="search" aria-label="Поиск заданий" id="s-search" placeholder="Поиск заданий" value="${e(search)}"></label>
@@ -292,12 +294,12 @@ const student = (() => {
       <div id="s-results">${taskList()}</div>`;
   }
 
-  const gradeNumber = (n) => `<b class="s-grade g${e(n)}">${e(n)}</b>`;
+  const gradeNumber = (n, legacy = false) =>
+    `<b class="s-grade ${legacy ? '' : 'g' + fivePoint(n)}" aria-label="${scoreLabel(n,legacy)}">${legacy ? n + '/5' : n ?? 'Н'}</b>`;
   const gradeTarget = (g) => g.task ? `data-task="${e(g.task)}"` : `data-mark="${e(g.id)}"`;
-  const mean = (list) => list.length ? (list.reduce((sum, g) => sum + Number(g.grade), 0) / list.length)
-    .toLocaleString('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : '—';
+  const mean = meanScore;
   function gradeRow(g) {
-    return `<button class="s-row" ${gradeTarget(g)}>${gradeNumber(g.grade)}
+    return `<button class="s-row" ${gradeTarget(g)}>${gradeNumber(g.grade, g.legacy)}
       <span class="s-text"><b>${e(g.subject)}</b><small>${e(g.title)}</small></span><span class="s-end">${shortDate(g.day)}</span>${next}</button>`;
   }
   function journalView() {
@@ -314,18 +316,20 @@ const student = (() => {
       <tbody>${[...rows].map(([name, list]) => {
         const cells = new Map();
         for (const g of list) {
-          const title = g.title + ' · ' + dateLabel(g.day);
-          const btn = `<button ${gradeTarget(g)} title="${e(title)}" aria-label="${e(name)}, ${g.grade}, ${e(title)}">${gradeNumber(g.grade)}</button>`;
+          const title = g.title + ' · ' + dateLabel(g.day) + ' · ' + scoreLabel(g.grade, g.legacy);
+          const btn = `<button ${gradeTarget(g)} title="${e(title)}" aria-label="${e(name)}, ${e(title)}">${gradeNumber(g.grade, g.legacy)}</button>`;
           cells.set(g.day, (cells.get(g.day) || '') + btn);
         }
         return `<tr><th scope="row">${e(name)}</th><td>${mean(list)}</td>${dates.map((d) => `<td>${cells.get(d) || ''}</td>`).join('')}</tr>`;
       }).join('')}</tbody></table></div>`;
     return `${heading('Журнал')}
+      ${meetingPanel()}${dotsPanel(data.me.id)}
       <div class="s-tools">${chooseSubject('s-journal', journal)}
         <select id="s-month" aria-label="Период"><option value="">Всё время</option>
         ${months.map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${cap(dateLabel(m + '-01', { month: 'long', year: 'numeric' }))}</option>`).join('')}</select>
         <div class="s-average">Средний балл <strong>${mean(visible)}</strong></div>
       </div>
+      <p class="score-key">Из 100 · до 50 — 2 · от 50 — 3 · от 66 — 4 · от 85 — 5${visible.some(g => !counted(g)) ? '<br>Пропуски (Н) и прежние оценки (/5) не входят в среднее.' : ''}</p>
       ${visible.length ? table : '<div class="s-blank">За этот период оценок пока нет</div>'}`;
   }
 
@@ -424,6 +428,7 @@ const student = (() => {
     const controls = `<div class="s-actions"><button class="s-button" data-s="cancel" aria-label="Отмена">${icon('cancel')}<span>Отмена</span></button>
         <button class="btn" data-s="save" aria-label="Готово" ${list.length ? '' : 'disabled'}>${icon('save')}<span>Готово</span></button></div>`;
     return `${heading('Мой день', editing ? controls : edit, longDate(dateKey()))}
+      ${!editing && data.meetings?.length ? `<a class="call-link" href="#diary">К администратору · ${meetingInfo(data.meetings[0])} ›</a>` : ''}
       ${editing ? `<div class="s-editbar"><button class="s-button" data-s="add">
         ${full ? 'Заменить виджет' : icon('plus') + 'Добавить виджет'}</button>
         <span class="hint" role="status">${list.length} из ${widgetLimit}</span><button class="s-link" data-s="default">Сбросить</button></div>` : ''}

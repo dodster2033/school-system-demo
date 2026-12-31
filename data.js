@@ -1,6 +1,15 @@
 'use strict';
+// Deadlines, bells and scheduled notices share the school clock.
+const schoolClock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone:'Europe/Moscow', year:'numeric', month:'2-digit', day:'2-digit',
+  hour:'2-digit', minute:'2-digit', hourCycle:'h23',
+});
+const schoolNow = (date = new Date()) => {
+  const values = Object.fromEntries(schoolClock.formatToParts(date).map(x => [x.type, x.value]));
+  return new Date(+values.year, +values.month - 1, +values.day, +values.hour, +values.minute);
+};
 const dateKey = (offset = 0) => {
-  const d = new Date();
+  const d = schoolNow();
   d.setHours(12, 0, 0, 0);
   d.setDate(d.getDate() + offset);
   return [
@@ -22,11 +31,7 @@ const subjects = {
 
 const statusOf = (task, submission) =>
   submission?.review
-    ? submission.review.grade === 2
-      ? 'На доработке'
-      : submission.review.grade
-        ? 'Проверено'
-        : 'На доработке'
+    ? submission.review.grade >= 50 ? 'Проверено' : 'На доработке'
     : submission
       ? 'На проверке'
       : task.due < dateKey()

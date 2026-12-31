@@ -340,3 +340,22 @@ summary{cursor:pointer;color:var(--link);font-weight:550;padding:10px 0}
   #demo-bar select{flex:1;width:0;min-width:0}
   .settings-item small{max-width:45%}
 }
+
+/* Personal week, work owed and appointments */
+.school-panel,.week-tools,.call-link{border:1px solid var(--line);background:var(--surface);border-radius:16px;padding:15px 20px;margin:0 0 16px;overflow-wrap:anywhere}
+.school-panel summary{cursor:pointer;font-weight:600;color:var(--danger)}
+.school-panel h2{font-size:18px;margin:0 0 8px}
+.school-line,.week-tools{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.school-line{width:100%;padding:12px 0;text-align:left;font-size:15px;overflow-wrap:anywhere}
+.school-line+.school-line{border-top:1px solid var(--line)}
+.school-line b,.school-line small{display:block}
+.school-line small,.score-key,.week-tools span{color:var(--muted)}
+.school-line strong,.call-link{color:var(--link);font-weight:550}
+.school-line:hover strong{text-decoration:underline}
+.call-link{display:block;background:var(--active);padding:10px 14px;text-decoration:none;font-size:14px}
+.week-tools{padding:8px 16px;gap:4px 12px;font-size:14px}
+.score-key{font-size:14px;margin:0 0 14px}
+#personal-form textarea{tab-size:3;white-space:pre;overflow:auto}
+#preview-week{max-height:35dvh;overflow:auto}
+#preview-week .school-line{justify-content:flex-start}
+#preview-week b{min-width:74px}
